@@ -13,6 +13,7 @@ import {
   DAY_PROTEIN_MIN_RATIO,
   type EnergyPlan,
   energyPlan,
+  referenceTargets,
 } from "./clinical"
 import { byShortKey, type ChoiceAnswer, type Decider, MAX_CHOICE_OPTIONS, ranked, shortOptions } from "./decider"
 import { MEAL_STRUCTURES, type MealSlot, type MealTemplate, stapleRank } from "./templates"
@@ -29,7 +30,10 @@ export type CatalogFood = {
 
 export type DietContext = {
   actor: Actor
-  body: Body
+  /** null: una plantilla sin cliente (D12); la meta sale de [referenceKcal]. */
+  body: Body | null
+  /** La meta de kcal de una plantilla («¿para unas cuántas kcal?»). Solo sin [body]. */
+  referenceKcal: number | null
   goal: Goal | null
   activity: Activity | null
   trainingDays: number
@@ -169,17 +173,19 @@ export const DIET_CHOICE_OPTIONS = 24
 
 export type DietResult = {
   draft: DietDraft
-  energy: EnergyPlan
+  energy: DietTarget
   choices: {
     structure: { key: string; confidence: number | null }
     items: { slot: string; foodId: string; confidence: number | null }[]
   }
   facts: {
     kcal: number
-    tdee: number
-    bmr: number
+    tdee: number | null
+    bmr: number | null
     adjustmentPct: number
-    label: EnergyPlan["label"]
+    /** Una plantilla sin cliente: meta de referencia, sin gasto calculado. */
+    reference: boolean
+    label: DietTarget["label"]
     proteinG: number
     meals: number
     avoided: Allergen[]
@@ -198,6 +204,187 @@ const round = (m: Macros): Macros => ({
   fatG: Math.round(m.fatG * 10) / 10,
 })
 
+// ─── La meta del día ────────────────────────────────────────────────────────────────────────────
+
+/** La meta de kcal y macros de una dieta, y cómo se guarda en el borrador (`DietDraft.energy`). */
+export type DietTarget = {
+  kcal: number
+  proteinG: number
+  fatG: number
+  carbsG: number
+  label: DietDraft["energy"]["label"]
+  draft: DietDraft["energy"]
+}
+
+/** Con cliente, la de su ficha (Mifflin-St Jeor); sin cliente, la de referencia de la plantilla. */
+export function dietTarget(ctx: DietContext): DietTarget {
+  if (!ctx.body) {
+    const kcal = ctx.referenceKcal
+    if (!kcal) throw new Error("Una plantilla de dieta necesita su meta de kcal")
+    return {
+      kcal,
+      ...referenceTargets(kcal, ctx.goal),
+      label: "Referencia",
+      draft: { method: "referencia", bmr: null, tdee: null, adjustmentPct: 0, label: "Referencia" },
+    }
+  }
+  return fromEnergyPlan(energyPlan(ctx.body, ctx.goal, ctx.activity, ctx.trainingDays, ctx.actor))
+}
+
+function fromEnergyPlan(e: EnergyPlan): DietTarget {
+  return {
+    kcal: e.kcal,
+    proteinG: e.proteinG,
+    fatG: e.fatG,
+    carbsG: e.carbsG,
+    label: e.label,
+    draft: { method: "mifflin_st_jeor", bmr: e.bmr, tdee: e.tdee, adjustmentPct: e.adjustmentPct, label: e.label },
+  }
+}
+
+function dietName(t: Pick<DietTarget, "label" | "kcal">) {
+  const lead =
+    t.label === "Referencia"
+      ? "Plantilla"
+      : t.label === "Déficit"
+        ? "Plan para bajar"
+        : t.label === "Superávit"
+          ? "Plan para subir"
+          : "Plan de mantenimiento"
+  return `${lead} · ${t.kcal} kcal`
+}
+
+function isWithinTarget(totals: Macros, t: Pick<DietTarget, "kcal" | "proteinG">) {
+  return (
+    Math.abs(totals.kcal - t.kcal) / t.kcal <= DAY_KCAL_TOLERANCE &&
+    totals.proteinG >= t.proteinG * DAY_PROTEIN_MIN_RATIO
+  )
+}
+
+/**
+ * Las porciones del día: cada comida con su parte ([shares]) de las kcal y de la proteína, y luego hasta tres
+ * pasadas que mueven la comida más grande para acercar el total.
+ */
+export function solveDay(
+  mealFoods: CatalogFood[][],
+  shares: number[],
+  target: Pick<DietTarget, "kcal" | "proteinG">,
+): PortionOption[][] {
+  const mealTargets = shares.map((s) => ({ kcal: target.kcal * s, proteinG: target.proteinG * s }))
+  const solved = mealFoods.map((items, i) => solveMeal(items, mealTargets[i] as { kcal: number; proteinG: number }))
+  const mealTotal = (i: number) =>
+    (mealFoods[i] ?? []).reduce(
+      (acc, f, j) => addMacros(acc, macrosOf(f, (solved[i]?.[j] as PortionOption).grams)),
+      ZERO,
+    )
+  const biggest = shares.reduce((best, s, k) => (s > (shares[best] ?? 0) ? k : best), 0)
+  for (let pass = 0; pass < 3; pass++) {
+    const day = mealFoods.reduce((acc, _, i) => addMacros(acc, mealTotal(i)), ZERO)
+    const error = target.kcal - day.kcal
+    if (Math.abs(error) / target.kcal <= DAY_KCAL_TOLERANCE / 2) break
+    // Se mueve la comida con más margen (la más grande).
+    const t = mealTargets[biggest] as { kcal: number; proteinG: number }
+    solved[biggest] = solveMeal(mealFoods[biggest] ?? [], {
+      kcal: mealTotal(biggest).kcal + error,
+      proteinG: t.proteinG,
+    })
+  }
+  return solved
+}
+
+// ─── Usar una plantilla con un cliente ──────────────────────────────────────────────────────────
+
+export type DietTemplateSwap = { before: string; after: string | null; reason: FoodExclusion | "no_esta" }
+
+/**
+ * Una plantilla de dieta para un cliente (§4.3): las mismas comidas y los mismos alimentos, con las porciones
+ * reescaladas a SU meta (cada comida conserva su parte de las kcal de la plantilla). Lo que no le sirve (alergia,
+ * su forma de comer, lo que no le gusta) se cambia por otro del mismo grupo, o se quita si no hay; sin IA.
+ * Las porciones van de ½ a 2 veces la casera: si su meta queda muy lejos de la de la plantilla, el total no
+ * llega y `withinTarget` lo dice.
+ */
+export function dietFromTemplate(
+  template: DietDraft,
+  foods: Map<string, CatalogFood>,
+  ctx: DietContext,
+  makeId: () => string,
+): { draft: DietDraft; target: DietTarget; swaps: DietTemplateSwap[]; withinTarget: boolean } {
+  const target = dietTarget(ctx)
+  const swaps: DietTemplateSwap[] = []
+  const used = new Set<string>()
+  const all = [...foods.values()]
+  type Kept = { food: CatalogFood; keep: DietItem | null }
+  const mealFoods: Kept[][] = template.meals.map((meal) =>
+    meal.items.flatMap((it): Kept[] => {
+      const f = foods.get(it.foodId)
+      const why: DietTemplateSwap["reason"] | null = !f ? "no_esta" : foodExcludedBecause(f, ctx, false)
+      if (f && !why) {
+        used.add(f.id)
+        return [{ food: f, keep: it }]
+      }
+      // Otro del mismo grupo que sí le sirva, con calorías parecidas por 100 g.
+      const kcal = f?.per100.kcal ?? 0
+      const other = all
+        .filter(
+          (c) =>
+            c.group === it.food.group &&
+            !used.has(c.id) &&
+            c.portions.length > 0 &&
+            c.per100.kcal > 0 &&
+            foodExcludedBecause(c, ctx) === null,
+        )
+        .sort((a, b) => Math.abs(a.per100.kcal - kcal) - Math.abs(b.per100.kcal - kcal))[0]
+      swaps.push({ before: it.food.name, after: other?.name ?? null, reason: why ?? "no_esta" })
+      if (!other) return []
+      used.add(other.id)
+      return [{ food: other, keep: null }]
+    }),
+  )
+  const totalKcal = template.meals.reduce((s, m) => s + m.totals.kcal, 0)
+  const shares = template.meals.map((m) =>
+    totalKcal > 0 ? m.totals.kcal / totalKcal : 1 / Math.max(1, template.meals.length),
+  )
+  const solved = solveDay(
+    mealFoods.map((m) => m.map((x) => x.food)),
+    shares,
+    target,
+  )
+  const meals: DietDraft["meals"] = template.meals.map((meal, i) => {
+    const items: DietItem[] = (mealFoods[i] ?? []).map(({ food, keep }, j) => {
+      const o = solved[i]?.[j] as PortionOption
+      return {
+        rowId: keep?.rowId ?? makeId(),
+        foodId: food.id,
+        food: { name: food.name, group: food.group },
+        portion: { label: o.label, grams: Math.round(o.grams * 10) / 10, count: o.count },
+        macros: round(macrosOf(food, o.grams)),
+        pick: { by: "persona", confidence: null, slot: keep?.pick.slot ?? null },
+      }
+    })
+    return {
+      rowId: meal.rowId,
+      name: meal.name,
+      time: meal.time,
+      totals: round(items.reduce((acc, it) => addMacros(acc, it.macros), ZERO)),
+      items,
+    }
+  })
+  const totals = round(meals.reduce((acc, m) => addMacros(acc, m.totals), ZERO))
+  return {
+    draft: {
+      name: dietName(target),
+      energy: target.draft,
+      targets: { kcal: target.kcal, proteinG: target.proteinG, carbsG: target.carbsG, fatG: target.fatG },
+      totals,
+      meals,
+      tips: template.tips,
+    },
+    target,
+    swaps,
+    withinTarget: isWithinTarget(totals, target),
+  }
+}
+
 export async function generateDiet(
   foods: CatalogFood[],
   ctx: DietContext,
@@ -207,11 +394,13 @@ export async function generateDiet(
 ): Promise<DietResult> {
   const step = (key: RunStep["key"], label: string, detail: string | null) =>
     hooks.onStep?.({ key, label, detail, status: "done" })
-  const energy = energyPlan(ctx.body, ctx.goal, ctx.activity, ctx.trainingDays, ctx.actor)
+  const energy = dietTarget(ctx)
   step(
     "energy",
-    "Calculé la energía",
-    `Gasto estimado ${energy.tdee} kcal · ${energy.label === "Déficit" ? "déficit moderado" : energy.label.toLowerCase()}: unas ${energy.kcal} kcal`,
+    energy.draft.method === "referencia" ? "Tomé la meta de la plantilla" : "Calculé la energía",
+    energy.draft.method === "referencia"
+      ? `Meta de referencia: ${energy.kcal} kcal · ${energy.proteinG} g de proteína`
+      : `Gasto estimado ${energy.draft.tdee} kcal · ${energy.label === "Déficit" ? "déficit moderado" : energy.label.toLowerCase()}: unas ${energy.kcal} kcal`,
   )
 
   const state = { request: ctx.request ?? "", goal: ctx.goal, kcal: energy.kcal, diet: ctx.diet }
@@ -284,24 +473,14 @@ export async function generateDiet(
   }
   step("choose", "Elegí los alimentos", `${picked.length} alimentos en ${structure.meals.length} comidas`)
 
-  // solve: por comida, con su parte de las kcal y de la proteína; luego una pasada del día.
-  const mealTargets = structure.meals.map((m) => ({ kcal: energy.kcal * m.share, proteinG: energy.proteinG * m.share }))
   const itemsOf = (i: number) => picked.filter((p) => p.meal === i).map((p) => p.food)
-  const solved = structure.meals.map((_, i) =>
-    solveMeal(itemsOf(i), mealTargets[i] as { kcal: number; proteinG: number }),
+  const solved = solveDay(
+    structure.meals.map((_, i) => itemsOf(i)),
+    structure.meals.map((m) => m.share),
+    energy,
   )
   const mealTotal = (i: number) =>
     itemsOf(i).reduce((acc, f, j) => addMacros(acc, macrosOf(f, (solved[i]?.[j] as PortionOption).grams)), ZERO)
-  for (let pass = 0; pass < 3; pass++) {
-    const day = structure.meals.reduce((acc, _, i) => addMacros(acc, mealTotal(i)), ZERO)
-    const error = energy.kcal - day.kcal
-    if (Math.abs(error) / energy.kcal <= DAY_KCAL_TOLERANCE / 2) break
-    // Se mueve la comida con más margen (la más grande).
-    const i = structure.meals.reduce((best, m, k, all) => (m.share > (all[best] as MealTemplate).share ? k : best), 0)
-    const t = mealTargets[i] as { kcal: number; proteinG: number }
-    const current = mealTotal(i)
-    solved[i] = solveMeal(itemsOf(i), { kcal: current.kcal + error, proteinG: t.proteinG })
-  }
   step("solve", "Resolví las porciones", null)
 
   const meals: DietDraft["meals"] = structure.meals.map((m, i) => {
@@ -328,9 +507,7 @@ export async function generateDiet(
   })
   const totals = round(structure.meals.reduce((acc, _, i) => addMacros(acc, mealTotal(i)), ZERO))
   step("sum", "Sumé desde la tabla", `${totals.kcal} kcal · ${Math.round(totals.proteinG)} g de proteína`)
-  const withinTarget =
-    Math.abs(totals.kcal - energy.kcal) / energy.kcal <= DAY_KCAL_TOLERANCE &&
-    totals.proteinG >= energy.proteinG * DAY_PROTEIN_MIN_RATIO
+  const withinTarget = isWithinTarget(totals, energy)
   step(
     "validate",
     "Revisé las metas y la seguridad",
@@ -339,14 +516,8 @@ export async function generateDiet(
 
   const tips = ["Toma agua durante el día: unos 6 a 8 vasos."]
   const draft: DietDraft = {
-    name: `${energy.label === "Déficit" ? "Plan para bajar" : energy.label === "Superávit" ? "Plan para subir" : "Plan de mantenimiento"} · ${energy.kcal} kcal`,
-    energy: {
-      method: "mifflin_st_jeor",
-      bmr: energy.bmr,
-      tdee: energy.tdee,
-      adjustmentPct: energy.adjustmentPct,
-      label: energy.label,
-    },
+    name: dietName(energy),
+    energy: energy.draft,
     targets: { kcal: energy.kcal, proteinG: energy.proteinG, carbsG: energy.carbsG, fatG: energy.fatG },
     totals,
     meals,
@@ -364,9 +535,10 @@ export async function generateDiet(
     },
     facts: {
       kcal: energy.kcal,
-      tdee: energy.tdee,
-      bmr: energy.bmr,
-      adjustmentPct: energy.adjustmentPct,
+      tdee: energy.draft.tdee,
+      bmr: energy.draft.bmr,
+      adjustmentPct: energy.draft.adjustmentPct,
+      reference: energy.draft.method === "referencia",
       label: energy.label,
       proteinG: energy.proteinG,
       meals: structure.meals.length,

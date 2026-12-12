@@ -377,6 +377,7 @@ export function dietContextOf(s: Subject, actor: Actor, request: string | null, 
   return {
     actor,
     body: { weightKg, heightCm: p.heightCm, age, sex: p.sex },
+    referenceKcal: null,
     goal: p.goal,
     activity: p.activity,
     trainingDays: p.daysPerWeek ?? 3,

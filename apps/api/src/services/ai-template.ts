@@ -2,7 +2,7 @@
  * Partir de una plantilla (`fromTemplateId`, docs/API-IA.md §4.3): el borrador copia la plantilla y la seguridad
  * de ESTE cliente cambia las filas que no le sirven, cada una con su motivo. Reglas, sin IA.
  */
-import { aiDraftVersions, routineDays, routineExercises, routines } from "@easygym/db"
+import { aiDraftVersions, diets, routineDays, routineExercises, routines } from "@easygym/db"
 import { estimateDayMinutes, PROGRESSION_TEXT } from "@easygym/shared/ai/clinical"
 import {
   type CatalogExercise,
@@ -14,10 +14,11 @@ import {
   startWeight,
 } from "@easygym/shared/ai/routine"
 import { PATTERN_FALLBACK } from "@easygym/shared/ai/templates"
-import type { MovementPattern, RoutineDraft, RoutineRow } from "@easygym/shared/api-ia-types"
+import type { DietDraft, MovementPattern, RoutineDraft, RoutineRow } from "@easygym/shared/api-ia-types"
 import { and, asc, eq, inArray } from "drizzle-orm"
 import type { Deps } from "../deps"
-import { notFound } from "../lib/http"
+import { invalid, notFound } from "../lib/http"
+import { dietDraftOf } from "./plan-draft"
 
 const DAY_KEYS = "ABCDEFG"
 
@@ -198,4 +199,30 @@ export async function routineFromTemplate(
     d.sessionMinutes = d.sessionMinutes || ctx.sessionMinutes || Math.max(0, ...d.days.map((x) => x.estMinutes))
   }
   return { base, content, swaps }
+}
+
+// ─── Plantillas de dieta (D12) ──────────────────────────────────────────────────────────────────
+
+/** Una plantilla de dieta de este espacio, por alimentos (las de solo menú de ejemplo no se reescalan). */
+export async function requireDietTemplate(deps: Deps, orgId: string, templateId: string): Promise<DietDraft> {
+  const [t] = await deps.db
+    .select({ id: diets.id })
+    .from(diets)
+    .where(and(eq(diets.id, templateId), eq(diets.orgId, orgId), eq(diets.isTemplate, true)))
+  if (!t) throw notFound("No encontramos esa plantilla de dieta.")
+  const found = await dietDraftOf(deps.db, orgId, t.id)
+  if (!found)
+    throw invalid("Esa plantilla no tiene alimentos de la tabla: no se puede llevar a la meta de un cliente.", {
+      reason: "TEMPLATE_WITHOUT_FOODS",
+    })
+  return found.draft as DietDraft
+}
+
+/** La plantilla de dieta si sigue ahí (alguien pudo borrarla después de crear el hilo). */
+export async function findDietTemplate(deps: Deps, orgId: string, templateId: string): Promise<DietDraft | null> {
+  try {
+    return await requireDietTemplate(deps, orgId, templateId)
+  } catch {
+    return null
+  }
 }

@@ -2,7 +2,7 @@
  * Hilos de IA (docs/API-IA.md §4): acceso, salida, versiones del borrador, diferencias por fila y seguridad.
  */
 import { aiDrafts, aiDraftVersions, aiMessages, aiRuns, aiThreads, clients, isoInZone, user } from "@easygym/db"
-import type { Actor } from "@easygym/shared/ai/clinical"
+import { type Actor, TEMPLATE_KCAL_MAX, TEMPLATE_KCAL_MIN } from "@easygym/shared/ai/clinical"
 import type { CatalogFood, DietContext } from "@easygym/shared/ai/diet"
 import type { CatalogExercise, RoutineContext } from "@easygym/shared/ai/routine"
 import { evaluateDiet, evaluateRoutine, onlyNewWarnings } from "@easygym/shared/ai/safety"
@@ -389,6 +389,48 @@ export type ThreadWorld = {
   foodList: CatalogFood[]
 }
 
+/**
+ * Una plantilla de dieta (sin cliente): la meta de kcal elegida y lo que diga el pedido (bajar o subir, vegetariana,
+ * sin lactosa…). Sin cuerpo: los macros son de referencia y lo personal se aplica al usarla con alguien.
+ */
+function templateDietCtx(request: string | null, kcal: number): DietContext {
+  const t = (request ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+  const goal = /bajar|perder|definir|deficit|adelgaz/.test(t)
+    ? "bajar_grasa"
+    : /ganar|subir de peso|masa muscular|volumen|hipertrofia/.test(t)
+      ? "ganar_musculo"
+      : null
+  const avoid = (
+    [
+      ["lactosa", /sin lactosa|sin lacteos|sin leche/],
+      ["gluten", /sin gluten|celiac/],
+      ["mani", /sin mani/],
+      ["frutos_secos", /sin frutos secos/],
+      ["mariscos", /sin mariscos/],
+      ["pescado", /sin pescado/],
+      ["huevo", /sin huevo/],
+      ["soya", /sin soya/],
+    ] as const
+  )
+    .filter(([, re]) => re.test(t))
+    .map(([a]) => a)
+  return {
+    actor: "profesional",
+    body: null,
+    referenceKcal: kcal,
+    goal,
+    activity: null,
+    trainingDays: 3,
+    avoidAllergens: [...avoid],
+    diet: /vegan/.test(t) ? "vegana" : /vegetarian/.test(t) ? "vegetariana" : null,
+    dislikes: [],
+    request,
+  }
+}
+
 /** Contexto prudente para una plantilla (sin cliente): sin lesiones, gym, 3 días de 45 min. */
 function templateRoutineCtx(request: string | null): RoutineContext {
   return {
@@ -417,7 +459,57 @@ export async function threadWorld(
   thread: ThreadRow,
   request: string | null,
 ): Promise<ThreadWorld> {
-  return planWorld(deps, ctx.org, draftKindOf(thread.kind), thread.clientId, request)
+  const kind = draftKindOf(thread.kind)
+  const kcal = !thread.clientId && kind === "diet" ? await templateKcal(deps, thread.id, request) : null
+  return planWorld(deps, ctx.org, kind, thread.clientId, request, "profesional", kcal)
+}
+
+/**
+ * La meta de una plantilla de dieta (D12): la del borrador si ya hay uno (el chat puede moverla), si no la que se
+ * eligió al preguntar, si no un número escrito («plantilla de 1800 kcal»). Fuera de rango no vale: se pregunta.
+ */
+export async function templateKcal(deps: Deps, threadId: string, request: string | null): Promise<number | null> {
+  const [draft] = await deps.db.select().from(aiDrafts).where(eq(aiDrafts.threadId, threadId))
+  if (draft && draft.currentVersion > 0) {
+    const [v] = await deps.db
+      .select({ content: aiDraftVersions.content })
+      .from(aiDraftVersions)
+      .where(and(eq(aiDraftVersions.draftId, draft.id), eq(aiDraftVersions.number, draft.currentVersion)))
+    const kcal = (v?.content as { targets?: { kcal?: number } } | undefined)?.targets?.kcal
+    if (kcal) return kcal
+  }
+  const msgs = await deps.db
+    .select({ authorKind: aiMessages.authorKind, body: aiMessages.body, parts: aiMessages.parts })
+    .from(aiMessages)
+    .where(eq(aiMessages.threadId, threadId))
+    .orderBy(desc(aiMessages.createdAt))
+  for (const m of msgs)
+    for (const p of (m.parts ?? []) as AiPart[])
+      if (p.type === "question" && p.field === TEMPLATE_KCAL_FIELD && p.answered) {
+        const n = kcalIn((p as { value?: unknown }).value)
+        if (n) return n
+      }
+  for (const text of [...msgs.filter((m) => m.authorKind === "person").map((m) => m.body), request]) {
+    const n = kcalIn(text)
+    if (n) return n
+  }
+  return null
+}
+
+/** El campo de la pregunta «¿para unas cuántas kcal?» de una plantilla de dieta. */
+export const TEMPLATE_KCAL_FIELD = "templateKcal"
+
+/** Un número de kcal dentro del rango de las plantillas: 1800, "1800", "1 800 kcal", "unas 2.000 calorías". */
+export function kcalIn(v: unknown): number | null {
+  const ok = (n: number) => (n >= TEMPLATE_KCAL_MIN && n <= TEMPLATE_KCAL_MAX ? Math.round(n) : null)
+  if (typeof v === "number") return Number.isFinite(v) ? ok(v) : null
+  if (typeof v !== "string") return null
+  const text = v.replace(/(\d)[\s.](\d{3})\b/g, "$1$2")
+  // Con unidad primero («1800 kcal»); un número suelto solo si es lo único («1800»).
+  const unit = text.match(/(\d{3,4})\s*(?:k?cal|calor)/i)
+  if (unit) return ok(Number(unit[1]))
+  const bare = text.trim().match(/^(\d{3,4})$/)
+  return bare ? ok(Number(bare[1])) : null
 }
 
 /** Lo que el motor necesita para editar y validar un plan de este cliente (también fuera de un hilo). */
@@ -428,6 +520,8 @@ export async function planWorld(
   clientId: string | null,
   request: string | null,
   actor: Actor = "profesional",
+  /** Una plantilla de dieta (sin cliente): su meta de kcal; sin ella, no hay contexto de dieta y se pregunta. */
+  referenceKcal: number | null = null,
 ): Promise<ThreadWorld> {
   const ctx = { org }
   // Ningún nombre de cliente del espacio llega al modelo (el pedido puede nombrar a otros: «para Sofía y
@@ -452,7 +546,11 @@ export async function planWorld(
   const routineCtx = subject
     ? await routineContextOf(deps, ctx.org.id, subject, actor, request, now)
     : templateRoutineCtx(request)
-  const dietCtx = subject ? dietContextOf(subject, actor, request, today) : null
+  const dietCtx = subject
+    ? dietContextOf(subject, actor, request, today)
+    : kind === "diet" && referenceKcal
+      ? templateDietCtx(request, referenceKcal)
+      : null
   const exerciseList = kind === "routine" ? await loadExerciseCatalog(deps, ctx.org.id) : []
   const foodList = kind === "diet" ? await loadFoodCatalog(deps, ctx.org.id) : []
   return {

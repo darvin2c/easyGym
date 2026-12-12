@@ -92,7 +92,7 @@ export function withinDirectLimits(i: LimitInput): LimitResult {
     return no("Las kcal se mueven como mucho cada 2 semanas.")
   if (to < i.kcalFloor) return no("Debajo del piso de kcal.")
   const tdee = i.after.energy.tdee
-  if (tdee > 0 && ((tdee - to) / tdee) * 100 > COACH_MAX_DEFICIT_PCT + 1e-9)
+  if (tdee && tdee > 0 && ((tdee - to) / tdee) * 100 > COACH_MAX_DEFICIT_PCT + 1e-9)
     return no(`Un déficit de más del ${COACH_MAX_DEFICIT_PCT} %.`)
   return { ok: true }
 }

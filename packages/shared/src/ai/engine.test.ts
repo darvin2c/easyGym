@@ -207,6 +207,7 @@ describe("rutina", () => {
 const andrea: DietContext = {
   actor: "profesional",
   body: { weightKg: 70, heightCm: 160, age: 31, sex: "f" },
+  referenceKcal: null,
   goal: "bajar_grasa",
   activity: "de_pie",
   trainingDays: 3,

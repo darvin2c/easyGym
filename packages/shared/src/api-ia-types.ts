@@ -339,12 +339,16 @@ export type DietItem = {
 }
 export type DietDraft = {
   name: string
+  /**
+   * Cómo salió la meta. `referencia`: una plantilla sin cliente (D12), con una meta de kcal elegida y macros de
+   * referencia; no hay gasto que calcular (`bmr` y `tdee` null). Al usarla con un cliente se reescala a la suya.
+   */
   energy: {
-    method: "mifflin_st_jeor"
-    bmr: number
-    tdee: number
+    method: "mifflin_st_jeor" | "referencia"
+    bmr: number | null
+    tdee: number | null
     adjustmentPct: number
-    label: "Déficit" | "Mantenimiento" | "Superávit"
+    label: "Déficit" | "Mantenimiento" | "Superávit" | "Referencia"
   }
   targets: Macros
   totals: Macros
