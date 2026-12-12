@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page, test } from "@playwright/test"
-import { invite, inviteClientFromApp, MOCK, signIn, uniqueEmail } from "./helpers"
+import { invite, inviteClientFromApp, MOCK, signIn, uniqueEmail, WEB } from "./helpers"
 
 // Una persona nueva entra por el enlace, crea su cuenta y queda en la organización;
 // luego el dueño le cambia el rol y la quita. Va en orden.
@@ -95,7 +95,7 @@ test("reenvía y cancela una invitación pendiente", async () => {
 test("un cliente (invitado desde la app) acepta su invitación y se le pide bajar la app", async ({ browser }) => {
   const clientName = `Cliente E2E ${Date.now()}`
   const { invitationId } = await inviteClientFromApp(owner, uniqueEmail("cliente"))
-  const { context, page } = await acceptAsNewUser(browser, `http://localhost:3000/invitacion/${invitationId}`, {
+  const { context, page } = await acceptAsNewUser(browser, `${WEB}/invitacion/${invitationId}`, {
     name: clientName,
     password,
   })

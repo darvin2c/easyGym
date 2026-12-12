@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test"
-import { API, apiAs, MOCK, uniqueEmail } from "./helpers"
+import { API, apiAs, MOCK, uniqueEmail, WEB } from "./helpers"
 
 const PASSWORD = "demo1234"
 const NO_MONEY = /S\/|precio|monto|soles/i
@@ -18,7 +18,7 @@ async function signUp(page: Page, name: string, prefix: string) {
 
 /** `/api/me` con la sesión de la página. */
 async function me(page: Page) {
-  const r = await page.request.get(`${API}/api/me`, { headers: { Origin: "http://localhost:3000" } })
+  const r = await page.request.get(`${API}/api/me`, { headers: { Origin: WEB } })
   return (await r.json()) as {
     memberships: { role: string; org: { id: string; name: string; kind: string; district: string | null } }[]
   }
@@ -71,6 +71,9 @@ test("gym: registro, datos, marca y dos profesionales; Reportes muestra los prim
   await expect(sent.getByText(trainer)).toBeVisible()
   await expect(sent.getByText(nutri)).toBeVisible()
   if (!MOCK) await expect(sent.getByRole("button", { name: /Copiar el enlace/ })).toHaveCount(2)
+  // Los avisos del alta se reemplazan: «2 invitaciones enviadas» ocupa el lugar de «Marca guardada», sin apilarse.
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(1)
+  await expect(page.locator("[data-sonner-toast]")).toContainText("2 invitaciones enviadas")
 
   await page.getByRole("button", { name: /Ir a mis reportes/ }).click()
   await expect(page.getByRole("heading", { level: 1, name: "Reportes" })).toBeVisible()
@@ -89,7 +92,7 @@ test("gym: registro, datos, marca y dos profesionales; Reportes muestra los prim
   // La entrenadora acepta: el paso de unirse se marca.
   const orgId = created?.org.id as string
   const list = await page.request.get(`${API}/api/invitations`, {
-    headers: { Origin: "http://localhost:3000", "X-Org-Id": orgId },
+    headers: { Origin: WEB, "X-Org-Id": orgId },
   })
   const invitation = ((await list.json()) as { id: string; email: string }[]).find((i) => i.email === trainer)
   const pro = await apiAs(trainer, PASSWORD, "Diana Ríos")

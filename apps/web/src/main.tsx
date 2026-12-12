@@ -1,3 +1,5 @@
+// Primero: Zod sin eval, antes de que otro módulo arme o use un esquema.
+import "./lib/zod-sin-eval"
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createRouter, RouterProvider } from "@tanstack/react-router"
 import { StrictMode } from "react"

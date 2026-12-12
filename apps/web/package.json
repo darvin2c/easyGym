@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
+    "e2e:csp": "playwright test -c playwright.csp.config.ts",
     "revision": "playwright test -c playwright.revision.config.ts"
   },
   "dependencies": {

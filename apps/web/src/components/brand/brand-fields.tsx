@@ -25,8 +25,11 @@ export function logoProblem(file: File): string | null {
   return null
 }
 
-/** El logo se guarda al elegirlo (o al soltarlo); se quita con el tacho. */
-export function LogoField({ hint }: { hint?: string }) {
+/**
+ * El logo se guarda al elegirlo (o al soltarlo); se quita con el tacho. `toastId`: los avisos reemplazan al
+ * aviso con ese id (en el alta, para que no se apilen).
+ */
+export function LogoField({ hint, toastId }: { hint?: string; toastId?: string }) {
   const { org } = useOrg()
   const upload = useUploadLogo()
   const remove = useDeleteLogo()
@@ -40,7 +43,7 @@ export function LogoField({ hint }: { hint?: string }) {
     const p = logoProblem(file)
     setProblem(p)
     if (p) return
-    upload.mutate(file, { onSuccess: () => toast.success("Logo guardado") })
+    upload.mutate(file, { onSuccess: () => toast.success("Logo guardado", { id: toastId }) })
   }
 
   function onDrop(e: DragEvent) {
@@ -84,7 +87,9 @@ export function LogoField({ hint }: { hint?: string }) {
             size="icon"
             aria-label="Quitar logo"
             disabled={remove.isPending}
-            onClick={() => remove.mutate(undefined, { onSuccess: () => toast.success("Logo quitado") })}
+            onClick={() =>
+              remove.mutate(undefined, { onSuccess: () => toast.success("Logo quitado", { id: toastId }) })
+            }
           >
             <Trash2Icon />
           </Button>

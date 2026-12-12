@@ -53,6 +53,12 @@ export function rowProblems(rows: { email: string }[], alreadyInvited: string[])
 
 /** Filas iniciales según el tamaño del equipo que contó en el paso 1. */
 
+/**
+ * Id de los avisos del alta: cada aviso nuevo («Marca guardada», «Logo guardado», «Invitación enviada»)
+ * reemplaza al anterior en vez de apilarse en la esquina.
+ */
+export const ALTA_AVISO = "alta-organizacion"
+
 /** Arranca con una fila; «Agregar otra persona» suma más. */
 export function TeamInvites() {
   const uid = useId()
@@ -93,7 +99,7 @@ export function TeamInvites() {
     }
     setSending(false)
     setRows(left.length > 0 ? left : [newRow()])
-    if (ok > 0) toast.success(ok === 1 ? "Invitación enviada" : `${ok} invitaciones enviadas`)
+    if (ok > 0) toast.success(ok === 1 ? "Invitación enviada" : `${ok} invitaciones enviadas`, { id: ALTA_AVISO })
   }
 
   return (

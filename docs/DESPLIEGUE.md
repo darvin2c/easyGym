@@ -25,7 +25,7 @@ por Cloudflare Tunnel. Las pantallas están en Cloudflare.
   - en un push a `main` con todo en verde, `deploy-api` despliega en OpenShip y después `deploy-pages` publica el panel y la web.
   - Sin su configuración en GitHub, los dos jobs de despliegue no hacen nada.
 - `.github/workflows/android-release.yml`: APK de producción firmado con la llave del dueño. Se lanza a mano.
-- `apps/web/public/_redirects` (vuelta a `index.html` para las rutas del panel) y `_headers`.
+- `apps/web/public/_redirects` (vuelta a `index.html` para las rutas del panel). El `_headers` del panel no se escribe a mano: lo genera el build (`apps/web/vite.cabeceras.ts`), y el del sitio lo genera `apps/site/scripts/cabeceras.mjs`.
 
 ## Puertos del VPS
 
@@ -124,7 +124,7 @@ compila el repo: el monorepo usa pnpm 12 y el panel necesita `VITE_API_URL` de p
    - Para que `www` lleve a la raíz, una regla de redirección: Rules › Redirect Rules, `www.rutinaclub.com/*` → `https://rutinaclub.com/${1}`, 301.
 3. El panel se arma con `VITE_API_URL=https://api.rutinaclub.com`, sin `VITE_MOCK` y sin `mockServiceWorker.js`.
    - `_redirects` sirve `index.html` en las rutas profundas que abren los correos: `/invitacion/:id`, `/restablecer?token=…` y `/correo-verificado`.
-   - `_headers` pone caché larga a `/assets/*` y cabeceras básicas.
+   - `_headers` (generado en el build) pone caché larga a `/assets/*`, HSTS y una Content-Security-Policy estricta: scripts propios más el del tema por su hash, y `connect-src`/`img-src` con el origen de `VITE_API_URL` (fetch, Better Auth, el SSE y los archivos). Para probarla: `pnpm --filter @easygym/web e2e:csp` contra `vite preview`, que manda las mismas cabeceras e imprime cada violación.
 4. De `apps/site` se publican solo los HTML, CSS, `site.js`, el favicon, `fonts/` e `img/`. Quedan fuera el README, los scripts y las capturas de revisión.
 
 ### 6. GitHub: variables y secretos

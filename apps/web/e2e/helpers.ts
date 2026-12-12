@@ -51,12 +51,15 @@ export const MOCK = process.env.E2E_MOCK === "1"
 
 export const API = process.env.VITE_API_URL ?? "http://localhost:8787"
 
+/** El panel. Otro puerto (si el 3000 está ocupado): E2E_WEB_URL=http://localhost:3007, con WEB_ORIGIN igual en la API. */
+export const WEB = (process.env.E2E_WEB_URL || "http://localhost:3000").replace(/\/$/, "")
+
 /**
  * Invita a un cliente con la sesión de la página (como lo haría la app: el panel ya no invita clientes) y devuelve
  * el id de la invitación.
  */
 export async function inviteClientFromApp(page: Page, email: string) {
-  const headers = { Origin: "http://localhost:3000" }
+  const headers = { Origin: WEB }
   const me = await (await page.request.get(`${API}/api/me`, { headers })).json()
   const orgId = me.memberships[0].org.id as string
   const res = await page.request.post(`${API}/api/invitations`, {
@@ -70,7 +73,7 @@ export async function inviteClientFromApp(page: Page, email: string) {
 /** Una sesión de la API (como la app del cliente), con cookie. Crea la cuenta si se da `name`. */
 export async function apiAs(email: string, password = "demo1234", name?: string) {
   const { request } = await import("@playwright/test")
-  const ctx = await request.newContext({ baseURL: API, extraHTTPHeaders: { Origin: "http://localhost:3000" } })
+  const ctx = await request.newContext({ baseURL: API, extraHTTPHeaders: { Origin: WEB } })
   let r = name
     ? await ctx.post("/api/auth/sign-up/email", { data: { email, password, name } })
     : await ctx.post("/api/auth/sign-in/email", { data: { email, password } })

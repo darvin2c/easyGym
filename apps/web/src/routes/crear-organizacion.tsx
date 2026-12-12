@@ -20,7 +20,7 @@ import { AppThemeField, ColorField, LogoField } from "@/components/brand/brand-f
 import { PhonePreview } from "@/components/brand/phone-preview"
 import { FieldShell, FormError, fieldError, TextField } from "@/components/form"
 import { DistrictField, recognizedDistrict } from "@/components/onboarding/district-input"
-import { pendingProfessionals, TeamInvites } from "@/components/onboarding/team-invites"
+import { ALTA_AVISO, pendingProfessionals, TeamInvites } from "@/components/onboarding/team-invites"
 import { PlatformCard, WizardLayout } from "@/components/onboarding/wizard-layout"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { api, errorMessage, fileUrl, setActiveOrgId } from "@/lib/api"
@@ -615,7 +615,7 @@ function BrandStep({ search }: { search: Search }) {
       { brandColor: color, appTheme: theme },
       {
         onSuccess: () => {
-          toast.success("Marca guardada")
+          toast.success("Marca guardada", { id: ALTA_AVISO })
           next()
         },
       },
@@ -660,7 +660,7 @@ function BrandStep({ search }: { search: Search }) {
       }
     >
       <div className="flex flex-col gap-6">
-        <LogoField hint="PNG, JPG, WebP o SVG, hasta 10 MB. Se ve mejor si es cuadrado." />
+        <LogoField hint="PNG, JPG, WebP o SVG, hasta 10 MB. Se ve mejor si es cuadrado." toastId={ALTA_AVISO} />
         <ColorField value={color} onChange={setColor} />
         <AppThemeField value={theme} onChange={setTheme} />
         <section aria-label="Vista previa" className="flex flex-col items-center gap-3 lg:hidden">
