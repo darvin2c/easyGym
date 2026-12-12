@@ -21,9 +21,21 @@ Diseño de datos y endpoints para el producto del 10 de diciembre de 2026 (`docs
 - **`GET /api/exercises/:id`** (nuevo, 🏢, cualquier rol, clientes incluidos) → `Exercise` con técnica y músculos. Sirve un ejercicio del catálogo o del espacio, también uno archivado, porque un plan o un día cambiado pueden seguir usándolo. Uno de otro espacio → 404.
 - **Porqué y nota de las propuestas.** En un pedido, `why` empieza por lo que pidió el cliente («Pidió entrenar con mancuernas el Día A: …»); Luna no puede excusarse por datos que faltan. Toda propuesta (pedido o ajuste del vigilante) trae en `clientNote` el **borrador** de la nota al cliente («Hola Sofía, ajusté tu Día A…»), escrito por Luna: la app lo muestra editable; `approve` con `clientNote` lo reemplaza y sin `clientNote` envía el borrador.
 - **Redacción.** Los días de las rutinas con IA traen `name` («Día A») y `focus` («Cuerpo completo A») por separado (`routine_days.focus`). `alternatives[].detail` es la etiqueta del equipo en español. La pregunta por lo que falta es una pregunta («Antes de armar la rutina, ¿tiene alguna lesión o dolor?»).
-- `fromTemplateId` vale solo para rutinas y con cliente. El borrador sale de la versión aprobada de la plantilla (o de sus filas, si se hizo a mano), y cada fila que la seguridad del cliente excluye se cambia por la mejor del mismo patrón (o de uno parecido, como al generar), conservando series, repeticiones y descanso. Si no hay ninguna, la fila se quita. La versión 1 queda con `cause: "template"` y los `RowChange` contra la plantilla.
+- `fromTemplateId` vale con cliente. En una rutina, el borrador sale de la versión aprobada de la plantilla (o de sus filas, si se hizo a mano), y cada fila que la seguridad del cliente excluye se cambia por la mejor del mismo patrón (o de uno parecido, como al generar), conservando series, repeticiones y descanso. Si no hay ninguna, la fila se quita. La versión 1 queda con `cause: "template"` y los `RowChange` contra la plantilla.
 - `fromTemplateId` queda guardado en el hilo (`ai_threads.template_id`): si la primera corrida solo pregunta lo que falta, la que genera después igual parte de la plantilla.
-- Las plantillas de dieta necesitan un cliente: sin peso ni talla no se calcula la energía (400).
+- **Plantillas de dieta sin cliente (D12).** `POST /api/ai/threads { kind: "diet", clientId: null }` arma la dieta con una meta de kcal de referencia, sin cuerpo:
+  - La meta se toma del borrador si ya hay uno, de la respuesta a la pregunta o de un número del pedido («plantilla de 1 800 kcal»). Solo vale entre `TEMPLATE_KCAL_MIN` (1200) y `TEMPLATE_KCAL_MAX` (4000).
+  - Sin meta, la corrida no genera y pregunta «¿Para unas cuántas kcal armo la plantilla?»: `question` con `field: "templateKcal"`, chips 1500, 1800, 2000, 2200 y 2500 kcal (`value` numérico) y `canAskClient: false`. Se responde con `POST …/messages { body, answer: { field: "templateKcal", value } }` (número o texto con el número); fuera de rango → 400. La respuesta queda en la pregunta (`answered: true`, `value`). Otro `answer.field` en un hilo sin cliente → 400.
+  - Los macros son de referencia (`referenceTargets`): 25 % de la energía en proteína (30 % si el pedido dice bajar o ganar), 30 % en grasa y el resto en carbohidratos. El pedido también puede decir vegetariana o vegana y «sin lactosa», «sin gluten» u otro alérgeno.
+  - `DietDraft.energy` queda `{ method: "referencia", bmr: null, tdee: null, adjustmentPct: 0, label: "Referencia" }` y el nombre es «Plantilla · 1800 kcal». De la seguridad solo aplica el piso más bajo (1200) y las alergias pedidas; lo personal se revisa al usarla.
+  - El chat puede mover la meta («súbela a 1700 kcal»): los macros vuelven a ser de referencia.
+  - Al aprobar se guarda en `diets` con `isTemplate: true`, sin cliente y sin activar.
+- `fromTemplateId` con una dieta: debe ser una plantilla de dieta del espacio (otra cosa → 404) y tener alimentos de la tabla (solo menú de ejemplo → 400 con `reason: "TEMPLATE_WITHOUT_FOODS"`).
+  - Si a la ficha le falta lo necesario, primero se pregunta, como siempre.
+  - Luego el borrador conserva las comidas (con su nombre, hora y `rowId`) y los alimentos de la plantilla, con las porciones resueltas otra vez (§5.4) para la meta de **este** cliente, calculada con su ficha. Cada comida conserva su parte de las kcal de la plantilla.
+  - Un alimento que no le sirve (alergia, su forma de comer, no le gusta, o que ya no está en la tabla) se cambia por el del mismo grupo con kcal por 100 g más parecidas; si no hay, se quita. El `why` lo cuenta.
+  - Las porciones van de ½ a 2 veces la casera: si su meta está muy lejos de la de la plantilla, el total no llega y el `why` pide revisar las porciones.
+  - La versión 1 queda con `cause: "template"`.
 - **Ejercicios y alimentos propios (§5.6):** `POST` y `PATCH /api/exercises` aceptan `safety: { pattern, jointLoad, impact, timed, stance, freeWeight? }` (en `jointLoad` las articulaciones que faltan valen 0). `POST /api/foods` y el nuevo `PATCH /api/foods/:id` (solo los del espacio) aceptan `safety: { allergens, planner, diet?, mealTypes?, defaultPortion? }`. `Exercise` y `Food` traen `safety` (`null` = `UNTAGGED`: la IA nunca lo elige). **Por ahora es opcional, no obligatorio**: se vuelve obligatorio cuando el panel y la app los manden, para no romper los formularios de hoy. Un ejercicio archivado queda sin datos para la IA.
 - Editar conversando (§4.5) tiene todas las operaciones de la tabla. Los números del pedido («4 días», «30 minutos», «1450 kcal», «a las 8 de la noche») y la letra del día («Día B») los lee una regla y se acotan: días de 2 a 6; minutos 20, 30, 40, 45, 50, 60, 75 o 90; kcal en pasos de 50 y nunca bajo `KCAL_FLOOR`. Si el número no viene, la IA pregunta y no cambia nada. `change_days` y `change_session_time` regeneran la rutina; `change_kcal`, `add_meal` y `remove_meal` vuelven a resolver las porciones con los mismos alimentos (§5.4).
 - Tope diario de generaciones por persona: `AI_DAILY_GENERATIONS` (por defecto 40). Al pasarse, 429 con `Retry-After`.
@@ -475,7 +487,8 @@ type RoutineRow = {
 }
 type DietDraft = {
   name: string
-  energy: { method: "mifflin_st_jeor"; bmr: number; tdee: number; adjustmentPct: number; label: "Déficit" | "Mantenimiento" | "Superávit" }
+  energy: { method: "mifflin_st_jeor" | "referencia"; bmr: number | null; tdee: number | null   // null: plantilla sin cliente
+            adjustmentPct: number; label: "Déficit" | "Mantenimiento" | "Superávit" | "Referencia" }
   targets: Macros                                  // meta (kcal y macros)
   totals: Macros                                   // SUMA de los alimentos, de la tabla
   meals: { rowId: string; name: string; time: string; totals: Macros; items: DietItem[] }[]
@@ -513,7 +526,8 @@ type ParsedRequest = {
 - `POST /api/ai/threads` `{ kind, clientId | null, request?: string, facts?: ParsedRequest["facts"], fromTemplateId?, start?: boolean = true }` → 201 `AiThread`.
   - `start: true` arranca la generación (una corrida, §4.6). La respuesta trae `runId` en la cabecera `X-Run-Id`.
   - Los `facts` con `saveToProfile: true` se guardan en la ficha con historial, `source: "profesional"`.
-  - `fromTemplateId`: el borrador parte de la plantilla y la seguridad de **este** cliente cambia las filas que no le sirven. Cada cambio queda como `RowChange` con su motivo.
+  - `fromTemplateId`: el borrador parte de la plantilla y la seguridad de **este** cliente cambia las filas que no le sirven. Cada cambio queda como `RowChange` con su motivo. Una plantilla de dieta se lleva además a la meta del cliente.
+  - `kind: "diet"` con `clientId: null` es una plantilla de dieta con meta de referencia, que se pregunta si el pedido no la dice.
 - `POST /api/ai/threads/batch` `{ kind, clientIds: string[] (≤ 20), request? }` → 201 `AiThread[]`. «Varios clientes» (D12): un hilo por cliente, generados en cola de a uno. Todo o nada: un cliente que no atiende → 404; si alguno tiene a otra persona del equipo para ese plan (la dieta de quien tiene nutricionista) → 403 con `details: { reason: "NOT_YOURS", clients: [{ id, name }] }`, para armarles a los demás; sin cupo para todos → 429. La app lo usa desde «Varios clientes» y «Para los N».
 - `GET /api/ai/threads?status=open&clientId=&kind=&limit=&cursor=` → `AiThread[]`.
 - `GET /api/ai/threads/:id` → `AiThread & { messages: AiMessage[] /* últimos 50 */; version: DraftVersion | null /* la actual */ }`.

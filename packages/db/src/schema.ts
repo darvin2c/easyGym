@@ -518,8 +518,9 @@ export const diets = pgTable(
     // Dietas con IA (docs/API-IA.md §5.5): la meta en kcal/macros; los totales salen de `diet_meal_items`.
     energy: jsonb("energy").$type<{
       method: string
-      bmr: number
-      tdee: number
+      /** null en una plantilla sin cliente (`method: "referencia"`). */
+      bmr: number | null
+      tdee: number | null
       adjustmentPct: number
       label: string
     }>(),

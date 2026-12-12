@@ -4,7 +4,7 @@
  * una comida. Los números del pedido («4 días», «45 minutos», «1500 kcal», «a las 7») los lee una regla y se acotan
  * a valores permitidos; si no vienen, se pregunta. Nada de esto inventa números con un modelo.
  */
-import { KCAL_FLOOR, macroTargets } from "@easygym/shared/ai/clinical"
+import { KCAL_FLOOR, macroTargets, referenceTargets, TEMPLATE_KCAL_MIN } from "@easygym/shared/ai/clinical"
 import type { Decider } from "@easygym/shared/ai/decider"
 import { type CatalogFood, foodCandidates, macrosOf, recomputeDiet, solveMeal } from "@easygym/shared/ai/diet"
 import { generateRoutine } from "@easygym/shared/ai/routine"
@@ -161,7 +161,12 @@ export async function routineMore(
 /** Reparte `kcal` entre las comidas (en la proporción que ya tienen) y vuelve a resolver las porciones (§5.4). */
 function rescale(d: DietDraft, kcal: number, w: ThreadWorld, weights?: number[]): DietDraft {
   const ctx = w.dietCtx
-  const targets = ctx ? macroTargets(kcal, ctx.body, ctx.goal) : { proteinG: d.targets.proteinG, fatG: 0, carbsG: 0 }
+  // Una plantilla (sin cuerpo): los macros de referencia de la nueva meta.
+  const targets = ctx?.body
+    ? macroTargets(kcal, ctx.body, ctx.goal)
+    : ctx
+      ? referenceTargets(kcal, ctx.goal)
+      : { proteinG: d.targets.proteinG, fatG: d.targets.fatG, carbsG: d.targets.carbsG }
   const share = weights ?? d.meals.map((m) => m.totals.kcal || 1)
   const total = share.reduce((a, b) => a + b, 0) || 1
   d.meals.forEach((meal, i) => {
@@ -183,8 +188,10 @@ function rescale(d: DietDraft, kcal: number, w: ThreadWorld, weights?: number[])
  * mismas comidas y alimentos con las porciones resueltas otra vez (§5.4). Lo usan el chat y el vigilante.
  */
 export function retargetKcal(d: DietDraft, n: number, w: ThreadWorld): { draft: DietDraft; kcal: number } {
-  const sex = w.dietCtx?.body.sex ?? "x"
-  const kcal = Math.max(KCAL_FLOOR[sex], Math.round(n / 50) * 50)
+  const body = w.dietCtx?.body
+  // Una plantilla no tiene sexo: el piso más bajo, como al pedirla.
+  const floor = w.dietCtx && !body ? TEMPLATE_KCAL_MIN : KCAL_FLOOR[body?.sex ?? "x"]
+  const kcal = Math.max(floor, Math.round(n / 50) * 50)
   const out = rescale(structuredClone(d), kcal, w)
   if (d.energy.tdee) {
     const pct = Math.round(((kcal - d.energy.tdee) / d.energy.tdee) * 1000) / 10

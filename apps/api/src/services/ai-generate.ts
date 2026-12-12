@@ -3,7 +3,8 @@
  */
 import { randomUUID } from "node:crypto"
 import { aiDrafts, aiMessages, aiRuns, aiThreads, aiUsage } from "@easygym/db"
-import { generateDiet } from "@easygym/shared/ai/diet"
+import { TEMPLATE_KCAL_CHOICES, TEMPLATE_KCAL_MAX, TEMPLATE_KCAL_MIN } from "@easygym/shared/ai/clinical"
+import { type DietTemplateSwap, dietFromTemplate, generateDiet } from "@easygym/shared/ai/diet"
 import { generateRoutine } from "@easygym/shared/ai/routine"
 import type { AiPart, DietDraft, RoutineDraft, RunStep } from "@easygym/shared/api-ia-types"
 import { and, eq } from "drizzle-orm"
@@ -13,7 +14,7 @@ import type { Deps } from "../deps"
 import type { OrgCtx } from "../lib/context"
 import { aiContext } from "./ai-context"
 import type { RunHandle } from "./ai-runs"
-import { findRoutineTemplate, routineFromTemplate } from "./ai-template"
+import { findDietTemplate, findRoutineTemplate, routineFromTemplate } from "./ai-template"
 import {
   addMessage,
   addVersion,
@@ -23,6 +24,7 @@ import {
   draftKindOf,
   evaluate,
   messagesOut,
+  TEMPLATE_KCAL_FIELD,
   threadsOut,
   threadWorld,
   versionsOut,
@@ -111,6 +113,16 @@ export async function startRun(
   return runId
 }
 
+/** Por qué un alimento de la plantilla no le sirve a este cliente. */
+const DIET_SWAP_REASON: Record<DietTemplateSwap["reason"], string> = {
+  alergeno: "está en sus alergias",
+  dieta: "no va con su forma de comer",
+  no_le_gusta: "no le gusta",
+  sin_datos: "no tiene datos de seguridad",
+  no_planner: "no se usa para armar dietas",
+  no_esta: "ya no está en la tabla",
+}
+
 export type GenerateInput = {
   cause: "generate" | "regenerate"
   scope: "all" | { dayKey: string } | { mealRowId: string }
@@ -137,6 +149,27 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
     const today = deps.now().toISOString().slice(0, 10)
     const context = world.subject ? aiContext(world.subject, kind, today) : { uses: [], missing: [] }
     const required = context.missing.filter((m) => m.required)
+    if (kind === "diet" && !thread.clientId && !world.dietCtx) {
+      // Una plantilla de dieta (D12) sin meta todavía: se pregunta para unas cuántas kcal la arma.
+      const msg = await addMessage(deps, threadId, {
+        authorKind: "ai",
+        body: "¿Para unas cuántas kcal armo la plantilla? Con eso resuelvo las porciones; al usarla con alguien, la llevo a su meta.",
+        writtenBy: "plantilla",
+        parts: [
+          {
+            type: "question",
+            field: TEMPLATE_KCAL_FIELD,
+            prompt: `Una meta de referencia, entre ${TEMPLATE_KCAL_MIN} y ${TEMPLATE_KCAL_MAX} kcal.`,
+            chips: TEMPLATE_KCAL_CHOICES.map((k) => ({ label: `${k} kcal`, value: k })),
+            canAskClient: false,
+            answered: false,
+          },
+        ],
+        runId: run.runId,
+      })
+      await run.emit("message", (await messagesOut(deps, tz, [msg]))[0])
+      return
+    }
     if (required.length || (kind === "diet" && !world.dietCtx)) {
       // §4.4: no genera; pregunta lo que falta con opciones rápidas.
       const first = required[0]
@@ -155,7 +188,7 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
             required.map((m) => m.field),
             kind,
           )
-        : "Las plantillas de dieta necesitan un cliente: sin su peso y talla no puedo calcular la energía."
+        : "Antes de armar la dieta necesito su peso y su talla."
       const msg = await addMessage(deps, threadId, {
         authorKind: "ai",
         body,
@@ -168,8 +201,12 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
     }
     await step({
       key: "context",
-      label: "Leí su ficha",
-      detail: world.subject ? `${context.uses.length} datos de su ficha` : "Plantilla: sin datos de un cliente",
+      label: world.subject ? "Leí su ficha" : "Sin cliente: es una plantilla",
+      detail: world.subject
+        ? `${context.uses.length} datos de su ficha`
+        : kind === "diet"
+          ? `Meta de referencia: ${world.dietCtx?.referenceKcal} kcal`
+          : "Plantilla: sin datos de un cliente",
       status: "done",
     })
     run.check()
@@ -185,6 +222,11 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
       thread.templateId &&
       (await findRoutineTemplate(deps, ctx.org.id, thread.templateId))
         ? thread.templateId
+        : null
+    // Lo mismo con una plantilla de dieta: sus comidas y alimentos, con las porciones llevadas a SU meta.
+    const dietTemplate =
+      kind === "diet" && !before && input.scope === "all" && thread.templateId && world.dietCtx?.body
+        ? await findDietTemplate(deps, ctx.org.id, thread.templateId)
         : null
     const decider = trackDecider(deps.decider, usageRecorder(deps), meta)
     const pendingEmits: Promise<void>[] = []
@@ -215,6 +257,44 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
         injuredJoints: world.routineCtx.injuredJoints,
         swaps: r.swaps.map((x) =>
           x.after ? `${x.before} por ${x.after} (${x.reason})` : `quité ${x.before} (${x.reason}, sin otro parecido)`,
+        ),
+      }
+    } else if (dietTemplate) {
+      const dietCtx = world.dietCtx as NonNullable<typeof world.dietCtx>
+      const r = dietFromTemplate(dietTemplate, world.foods, dietCtx, newRowId)
+      for (const meal of r.draft.meals)
+        for (const row of meal.items) await run.emit("row", { runId: run.runId, where: { mealRowId: meal.rowId }, row })
+      await step({
+        key: "energy",
+        label: "Calculé su meta",
+        detail: `Gasto estimado ${r.target.draft.tdee} kcal · unas ${r.target.kcal} kcal`,
+        status: "done",
+      })
+      await step({
+        key: "solve",
+        label: "Llevé la plantilla a su meta",
+        detail: r.swaps.length
+          ? `${r.swaps.length} ${r.swaps.length === 1 ? "alimento cambiado" : "alimentos cambiados"}`
+          : "Mismos alimentos, otras porciones",
+        status: "done",
+      })
+      content = r.draft
+      templateBase = dietTemplate
+      swapCount = r.swaps.length
+      choices = null
+      facts = {
+        template: dietTemplate.name,
+        templateKcal: dietTemplate.targets.kcal,
+        kcal: r.target.kcal,
+        tdee: r.target.draft.tdee,
+        proteinG: r.target.proteinG,
+        meals: r.draft.meals.length,
+        totalKcal: r.draft.totals.kcal,
+        withinTarget: r.withinTarget,
+        swaps: r.swaps.map((x) =>
+          x.after
+            ? `${x.before} por ${x.after} (${DIET_SWAP_REASON[x.reason]})`
+            : `quité ${x.before} (${DIET_SWAP_REASON[x.reason]}, sin otro parecido)`,
         ),
       }
     } else if (kind === "routine") {
@@ -266,7 +346,7 @@ export function generateJob(deps: Deps, ctx: OrgCtx, threadId: string, input: Ge
     const changes = diffDrafts(kind, prev, content)
     const version = await addVersion(deps, draft.id, draft.currentVersion, {
       content,
-      cause: templateId ? "template" : input.cause,
+      cause: templateId || dietTemplate ? "template" : input.cause,
       changes,
       warnings,
       overrides: before?.overrides.filter((o) => warnings.some((w) => w.code === o.code && w.rowId === o.rowId)) ?? [],

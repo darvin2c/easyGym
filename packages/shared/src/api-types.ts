@@ -424,7 +424,8 @@ export type Diet = Omit<DietInput, "meals"> & {
   source?: PlanSource
   version?: number
   approvedAt?: string | null
-  energy?: { method: string; bmr: number; tdee: number; adjustmentPct: number; label: string } | null
+  /** `bmr` y `tdee` null en una plantilla sin cliente (`method: "referencia"`). */
+  energy?: { method: string; bmr: number | null; tdee: number | null; adjustmentPct: number; label: string } | null
   totals?: Macros | null
 }
 

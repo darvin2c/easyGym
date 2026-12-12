@@ -208,6 +208,27 @@ export function macroTargets(kcal: number, body: Pick<Body, "weightKg" | "height
   return { proteinG, fatG, carbsG }
 }
 
+// ─── Plantillas de dieta sin cliente (D12) ────────────────────────────────────────────────────────
+
+/** Meta de kcal que se acepta para una plantilla: del piso más bajo a un techo razonable. REVISAR. */
+export const TEMPLATE_KCAL_MIN = 1200
+export const TEMPLATE_KCAL_MAX = 4000
+/** Lo que se ofrece al preguntar «¿para unas cuántas kcal?». */
+export const TEMPLATE_KCAL_CHOICES = [1500, 1800, 2000, 2200, 2500] as const
+/** Reparto de referencia sin peso: proteína (más alta si la meta es bajar grasa o ganar músculo) y grasa. REVISAR. */
+export const TEMPLATE_PROTEIN_PCT = 0.25
+export const TEMPLATE_PROTEIN_PCT_HIGH = 0.3
+export const TEMPLATE_FAT_PCT = 0.3
+
+/** Macros de referencia para una meta de kcal sin cliente: por porcentaje de la energía, no por kilo. */
+export function referenceTargets(kcal: number, goal: Goal | null) {
+  const pct = goal === "bajar_grasa" || goal === "ganar_musculo" ? TEMPLATE_PROTEIN_PCT_HIGH : TEMPLATE_PROTEIN_PCT
+  const proteinG = Math.round((kcal * pct) / 4)
+  const fatG = Math.round((kcal * TEMPLATE_FAT_PCT) / 9)
+  const carbsG = Math.max(0, Math.round((kcal - proteinG * 4 - fatG * 9) / 4))
+  return { proteinG, fatG, carbsG }
+}
+
 /** Validación del día generado (§5.3 `validate`). */
 export const DAY_KCAL_TOLERANCE = 0.05
 export const DAY_PROTEIN_MIN_RATIO = 0.9

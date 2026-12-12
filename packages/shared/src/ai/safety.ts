@@ -159,7 +159,8 @@ export function evaluateDiet(draft: DietDraft, ctx: DietContext, foods: Map<stri
     }
   }
   const kcal = draft.totals.kcal
-  const sex: Sex = ctx.body.sex
+  // Una plantilla (sin cuerpo): el piso más bajo; lo demás depende de la persona y se revisa al usarla.
+  const sex: Sex = ctx.body?.sex ?? "f"
   if (kcal < KCAL_FLOOR[sex])
     out.push(
       warning("KCAL_FLOOR", a, `${Math.round(kcal)} kcal está debajo del piso de ${KCAL_FLOOR[sex]} kcal.`, null, {
@@ -168,14 +169,14 @@ export function evaluateDiet(draft: DietDraft, ctx: DietContext, foods: Map<stri
       }),
     )
   const { bmr, tdee } = draft.energy
-  if (kcal < bmr * BELOW_BMR_FACTOR)
+  if (bmr && kcal < bmr * BELOW_BMR_FACTOR)
     out.push(
       warning("BELOW_BMR", a, `${Math.round(kcal)} kcal está debajo de su gasto basal (${bmr} kcal).`, null, {
         kcal,
         bmr,
       }),
     )
-  const deficit = (tdee - kcal) / tdee
+  const deficit = tdee ? (tdee - kcal) / tdee : 0
   if (deficit > DEFICIT_MAX_PCT[a])
     out.push(
       warning(
@@ -188,7 +189,7 @@ export function evaluateDiet(draft: DietDraft, ctx: DietContext, foods: Map<stri
         },
       ),
     )
-  if (ctx.body.weightKg > 0 && draft.totals.proteinG / ctx.body.weightKg > PROTEIN_HIGH_G_PER_KG)
+  if (ctx.body && ctx.body.weightKg > 0 && draft.totals.proteinG / ctx.body.weightKg > PROTEIN_HIGH_G_PER_KG)
     out.push(warning("PROTEIN_HIGH", a, `Más de ${PROTEIN_HIGH_G_PER_KG} g de proteína por kilo.`, null))
   return out
 }

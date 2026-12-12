@@ -89,6 +89,28 @@ export const TEMPLATES: Record<AuthorPurpose, (f: Record<string, unknown>) => st
   },
   diet_generate: (f) => {
     const avoided = strs(f.avoided).map((a) => ALLERGEN_NAMES[a] ?? a)
+    if (str(f.template)) {
+      // Una plantilla llevada a la meta de un cliente.
+      const swaps = strs(f.swaps)
+      const out = [
+        `Partí de la plantilla «${str(f.template)}» (${num(f.templateKcal)} kcal) y la llevé a su meta: ${num(f.kcal)} kcal con ${num(f.proteinG)} g de proteína, sobre un gasto estimado de ${num(f.tdee)} kcal.`,
+        `Mismas ${num(f.meals)} comidas y alimentos, con otras porciones.`,
+      ]
+      if (swaps.length) out.push(`Por su ficha cambié: ${swaps.join("; ")}.`)
+      if (f.withinTarget === false)
+        out.push(`Con porciones caseras el día suma ${num(f.totalKcal)} kcal: revisa las porciones antes de asignarla.`)
+      return out.join(" ")
+    }
+    if (f.reference === true) {
+      // Una plantilla sin cliente (D12).
+      const out = [
+        `Plantilla de referencia: ${num(f.kcal)} kcal con ${num(f.proteinG)} g de proteína, en ${num(f.meals)} comidas con alimentos de la tabla peruana; el día suma ${num(f.totalKcal)} kcal.`,
+      ]
+      if (avoided.length) out.push(`Sin ${list(avoided)}.`)
+      if (str(f.diet)) out.push(`Todo apto para dieta ${str(f.diet)}.`)
+      out.push("Al usarla con alguien, la llevo a su meta con sus datos y cambio lo que no le sirva.")
+      return out.join(" ")
+    }
     const parts = [
       `Su gasto estimado es de ${num(f.tdee)} kcal; la meta queda en ${num(f.kcal)} kcal (${str(f.label).toLowerCase()}) con ${num(f.proteinG)} g de proteína.`,
       `Son ${num(f.meals)} comidas con alimentos de la tabla peruana; el día suma ${num(f.totalKcal)} kcal.`,
@@ -210,7 +232,7 @@ const INSTRUCTIONS: Record<AuthorPurpose, string> = {
   routine_generate:
     "Explica al profesional, en 2 o 3 oraciones, por qué la rutina quedó así: división, días, tiempo, lo que se evitó por lesiones y lo que se quitó por tiempo.",
   diet_generate:
-    "Explica al profesional, en 2 o 3 oraciones, cómo se armó la dieta: gasto, meta de kcal y proteína, comidas, lo que se evitó.",
+    "Explica al profesional, en 2 o 3 oraciones, cómo se armó la dieta: gasto, meta de kcal y proteína, comidas, lo que se evitó. Si es una plantilla de referencia (sin cliente), no hables de gasto ni de una persona. Si partió de una plantilla, di a qué meta se llevó y qué alimentos se cambiaron.",
   chat_edit:
     "Cuenta al profesional, en 1 o 2 oraciones, qué se cambió en el borrador. Si `plan` es «dieta», di cómo quedan las kcal y la proteína. Si es «rutina», habla solo de ejercicios, series, días o tiempo: nunca de kcal, calorías ni proteína.",
   proposal_reason:

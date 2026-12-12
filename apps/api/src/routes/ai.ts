@@ -15,6 +15,7 @@ import {
   todayInZone,
   user,
 } from "@easygym/db"
+import { TEMPLATE_KCAL_MAX, TEMPLATE_KCAL_MIN } from "@easygym/shared/ai/clinical"
 import type { AiPart } from "@easygym/shared/api-ia-types"
 import { and, count, desc, eq, gt, inArray, lt, or } from "drizzle-orm"
 import { Hono } from "hono"
@@ -31,12 +32,13 @@ import { applyProfileAnswer } from "../services/ai-answers"
 import { chatJob } from "../services/ai-chat"
 import { aiContext, loadSubject, stripNames } from "../services/ai-context"
 import { generateJob, startRun, usageRecorder } from "../services/ai-generate"
-import { requireRoutineTemplate } from "../services/ai-template"
+import { requireDietTemplate, requireRoutineTemplate } from "../services/ai-template"
 import {
   activeRun,
   addMessage,
   currentVersion,
   draftKindOf,
+  kcalIn,
   loadThread,
   messagesOut,
   people,
@@ -45,6 +47,7 @@ import {
   requireKindAccess,
   requireNoRun,
   requireOpen,
+  TEMPLATE_KCAL_FIELD,
   threadsOut,
   versionsOut,
 } from "../services/ai-threads"
@@ -133,12 +136,11 @@ export function aiRoutes(deps: Deps) {
     if (adjusting && (!input.clientId || input.fromTemplateId))
       throw invalid("Un ajuste es sobre el plan vigente de un cliente.")
     if (input.fromTemplateId) {
-      if (kind !== "routine") throw invalid("Solo las rutinas parten de una plantilla.")
       if (!input.clientId) throw invalid("Para partir de una plantilla elige un cliente.")
-      await requireRoutineTemplate(deps, ctx.org.id, input.fromTemplateId)
+      if (kind === "routine") await requireRoutineTemplate(deps, ctx.org.id, input.fromTemplateId)
+      else await requireDietTemplate(deps, ctx.org.id, input.fromTemplateId)
     }
-    if (!input.clientId && kind === "diet")
-      throw invalid("Las plantillas de dieta necesitan un cliente: sin su peso y talla no se calcula la energía.")
+    // Una dieta sin cliente es una plantilla (D12): la meta de kcal se pregunta si el pedido no la dice.
     await requireKindAccess(deps, ctx, kind, input.clientId)
     const subject = input.clientId ? await loadSubject(deps, ctx.org, input.clientId) : null
     // Ajuste en el sitio (D19): el borrador parte del plan vigente y guarda su versión como base.
@@ -565,9 +567,16 @@ export function aiRoutes(deps: Deps) {
     if (!input.body && !input.answer) throw invalid("Escribe algo.")
     await requireNoRun(deps, thread.id)
     if (input.answer) {
-      if (!thread.clientId) throw invalid("Una plantilla no tiene ficha que completar.")
-      await applyProfileAnswer(deps, thread.clientId, input.answer.field, input.answer.value, ctx.user.id)
-      await markAnswered(thread.id, input.answer.field)
+      if (!thread.clientId) {
+        // Una plantilla de dieta solo pregunta su meta de kcal; no hay ficha que completar.
+        if (input.answer.field !== TEMPLATE_KCAL_FIELD) throw invalid("Una plantilla no tiene ficha que completar.")
+        const kcal = kcalIn(input.answer.value) ?? kcalIn(`${input.answer.value} kcal`)
+        if (!kcal) throw invalid(`Elige una meta entre ${TEMPLATE_KCAL_MIN} y ${TEMPLATE_KCAL_MAX} kcal.`)
+        await markAnswered(thread.id, input.answer.field, kcal)
+      } else {
+        await applyProfileAnswer(deps, thread.clientId, input.answer.field, input.answer.value, ctx.user.id)
+        await markAnswered(thread.id, input.answer.field)
+      }
     }
     const msg = await addMessage(deps, thread.id, { authorKind: "person", authorId: ctx.user.id, body: input.body })
     const [out] = await messagesOut(deps, ctx.org.timezone, [msg])
@@ -602,7 +611,8 @@ export function aiRoutes(deps: Deps) {
     return c.json({ message: out, runId }, 202)
   })
 
-  async function markAnswered(threadId: string, field: string) {
+  /** Marca la pregunta como respondida; con [value], lo guarda en ella (la meta de una plantilla, sin ficha). */
+  async function markAnswered(threadId: string, field: string, value?: unknown) {
     const rows = await deps.db
       .select()
       .from(aiMessages)
@@ -612,7 +622,11 @@ export function aiRoutes(deps: Deps) {
     for (const m of rows) {
       const parts = m.parts as AiPart[]
       if (!parts.some((p) => p.type === "question" && p.field === field && !p.answered)) continue
-      const next = parts.map((p) => (p.type === "question" && p.field === field ? { ...p, answered: true } : p))
+      const next = parts.map((p) =>
+        p.type === "question" && p.field === field
+          ? { ...p, answered: true, ...(value === undefined ? {} : { value }) }
+          : p,
+      )
       await deps.db.update(aiMessages).set({ parts: next }).where(eq(aiMessages.id, m.id))
     }
   }
