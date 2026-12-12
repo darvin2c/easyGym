@@ -281,4 +281,38 @@ void main() {
       });
     });
   });
+
+  group('Recién llegado, sin clientes (respuestas de un entrenador recién unido a su gym)', () {
+    FakeApi fresh() => realProApi()
+      ..on('GET', '/api/ai/inbox', (_) => proFixture('inbox-nuevo'))
+      ..on('GET', '/api/clients', (_) => proFixture('clients-nuevo'))
+      ..on('GET', '/api/threads', (_) => proFixture('threads-nuevo'))
+      ..on('GET', '/api/ai/threads', (_) => const []);
+
+    testWidgets('Inicio no dice «Todo al día»: dice que aún no hay clientes e invita al primero', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpApp(tester, fresh(), withServices: withRealPro);
+        await settle(tester, 30);
+        expect(find.text('Todo al día'), findsNothing);
+        expect(find.byKey(const Key('all-caught-up')), findsNothing);
+        expect(find.text('Aún no tienes clientes'), findsOneWidget);
+        expect(find.byKey(const Key('pro-day-summary')), findsNothing);
+        await open(tester, find.byKey(const Key('no-clients-invite')));
+        expect(find.byKey(const Key('invite-sheet')), findsOneWidget);
+      });
+    });
+
+    testWidgets('Clientes y Mensajes vacíos lo dicen, sin «0 activos» ni una tarjeta en blanco', (tester) async {
+      await withClock(Clock.fixed(today), () async {
+        await pumpApp(tester, fresh(), withServices: withRealPro);
+        await settle(tester, 30);
+        await open(tester, find.text('Clientes'));
+        expect(find.byKey(const Key('clients-empty')), findsOneWidget);
+        expect(find.text('0 activos'), findsNothing);
+        await open(tester, find.text('Mensajes'));
+        expect(find.byKey(const Key('messages-empty')), findsOneWidget);
+        expect(find.text('Sin conversaciones'), findsOneWidget);
+      });
+    });
+  });
 }

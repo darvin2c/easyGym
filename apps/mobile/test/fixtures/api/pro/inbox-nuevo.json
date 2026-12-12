@@ -1,0 +1,18 @@
+{
+ "greeting": {
+  "name": "Diego",
+  "date": "2026-12-12"
+ },
+ "summary": null,
+ "proposals": {
+  "total": 0,
+  "items": []
+ },
+ "drafts": {
+  "total": 0,
+  "items": []
+ },
+ "hireRequests": [],
+ "attention": [],
+ "day": []
+}

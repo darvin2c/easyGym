@@ -638,6 +638,12 @@ class _NoOrgViewState extends ConsumerState<NoOrgView> {
     }
   }
 
+  Future<void> _beginHeld(Start start) async {
+    setState(() => _busy = true);
+    await _begin(start);
+    if (mounted) setState(() => _busy = false);
+  }
+
   /// Profesional: solo falta qué arma (rutinas, dietas o las dos); el nombre del espacio sale del suyo.
   Future<void> _beginPro() async {
     var disciplines = const ['training'];
@@ -680,6 +686,9 @@ class _NoOrgViewState extends ConsumerState<NoOrgView> {
     final me = ref.watch(meProvider);
     final email = session.me?.user.email ?? '';
     final pending = ref.watch(pendingInvitationsProvider).value ?? const <PublicInvitation>[];
+    // Creó la cuenta por un camino (su espacio, su gym, por su cuenta) pero ya lo invitaron: primero
+    // las invitaciones, y su camino como alternativa, con lo que ya eligió.
+    final held = ref.watch(heldStartProvider);
     final items = <Widget>[
       Center(
         child: EmptyPlate(
@@ -696,7 +705,13 @@ class _NoOrgViewState extends ConsumerState<NoOrgView> {
       ),
       const SizedBox(height: 8),
       Text(
-        pending.isEmpty
+        held != null && pending.isNotEmpty
+            ? 'Ya te invitaron con este correo. Únete, o ${switch (held) {
+                StartProfessional() => 'crea tu propio espacio',
+                StartGym() => 'crea tu gym',
+                StartDirect() => 'entrena por tu cuenta',
+              }}.'
+            : pending.isEmpty
             ? 'Tu cuenta está lista. Falta que tu gym o tu entrenador te invite para ver tu plan.'
             : 'Tu cuenta está lista y ya te invitaron: únete y entras.',
         textAlign: TextAlign.center,
@@ -716,7 +731,19 @@ class _NoOrgViewState extends ConsumerState<NoOrgView> {
           Padding(padding: const EdgeInsets.only(bottom: 10), child: InvitationCard(invitation: inv)),
         const SizedBox(height: 16),
       ],
-      ...[
+      if (held != null)
+        BrandButton(
+          key: const Key('noorg-held'),
+          label: switch (held) {
+            StartProfessional() => 'Crear mi propio espacio',
+            StartGym(:final name) => 'Crear $name',
+            StartDirect() => 'Entrenar por mi cuenta',
+          },
+          secondary: true,
+          busy: _busy,
+          onTap: () => _beginHeld(held),
+        )
+      else ...[
         Surface(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

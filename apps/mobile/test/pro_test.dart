@@ -707,6 +707,64 @@ void main() {
       expect(find.byKey(const Key('pro-home')), findsOneWidget);
     });
 
+    Map<String, Object?> gymAndes() => {
+      'id': 'inv-andes',
+      'email': 'k@x.pe',
+      'name': null,
+      'role': 'trainer',
+      'status': 'pending',
+      'expiresAt': '2026-12-19T12:00:00Z',
+      'org': {'name': 'Gym Andes', 'kind': 'gym', 'brand': {'color': '#0e7490'}},
+      'invitedBy': {'name': 'Andrea Salas', 'image': null},
+    };
+
+    testWidgets('ya la invitaron a su correo: primero la invitación, y su espacio queda como alternativa', (tester) async {
+      final api = newApi()..on('GET', '/api/me/invitations', (_) => [gymAndes()]);
+      await pumpApp(tester, api, signedIn: false);
+      await choose(tester, 'go-pro');
+      await fill(tester);
+      await submit(tester);
+      await tapKey(tester, 'space-color-#2563eb');
+      await createSpace(tester);
+      // La cuenta existe, pero su espacio espera: antes, la invitación.
+      expect(api.calls('POST', '/api/auth/sign-up/email'), hasLength(1));
+      expect(api.calls('POST', '/api/onboarding/professional'), isEmpty);
+      expect(find.text('Ya te invitaron con este correo. Únete, o crea tu propio espacio.'), findsOneWidget);
+      expect(find.text('Andrea Salas te invitó como entrenador'), findsOneWidget);
+      expect(find.byKey(const Key('pending-invitation-inv-andes')), findsOneWidget);
+      expect(find.byKey(const Key('noorg-invite')), findsNothing, reason: 'ya tiene la invitación a la vista');
+      // Prefiere lo suyo: se crea con lo que ya eligió (nombre y color).
+      await scrollTo(tester, find.byKey(const Key('noorg-held')), const Key('noorg-list'));
+      expect(find.text('Crear mi propio espacio'), findsOneWidget);
+      await tapIn(tester, find.byKey(const Key('noorg-held')));
+      await settle(tester, 40);
+      expect(api.calls('POST', '/api/onboarding/professional').single.json, {
+        'spaceName': 'Coach Karla',
+        'disciplines': ['training'],
+        'brandColor': '#2563eb',
+      });
+      expect(find.byKey(const Key('pro-home')), findsOneWidget);
+    });
+
+    testWidgets('el gym también: con una invitación esperando, «Crear Gym Titan» queda de alternativa', (tester) async {
+      final api = newApi()..on('GET', '/api/me/invitations', (_) => [gymAndes()]);
+      await pumpApp(tester, api, signedIn: false);
+      await choose(tester, 'go-gym');
+      await fill(tester);
+      await submit(tester);
+      await reveal(tester, find.byKey(const Key('signup-space')));
+      await tester.enterText(find.byKey(const Key('signup-space')), 'Gym Titan');
+      await reveal(tester, find.byKey(const Key('signup-district')));
+      await tester.enterText(find.byKey(const Key('signup-district')), 'Miraflores');
+      await scrollTo(tester, find.byKey(const Key('gym-submit')), const Key('entry-sheet'));
+      await tapIn(tester, find.byKey(const Key('gym-submit')));
+      await settle(tester, 40);
+      expect(api.calls('POST', '/api/onboarding/gym'), isEmpty);
+      expect(find.text('Ya te invitaron con este correo. Únete, o crea tu gym.'), findsOneWidget);
+      await scrollTo(tester, find.byKey(const Key('noorg-held')), const Key('noorg-list'));
+      expect(find.text('Crear Gym Titan'), findsOneWidget);
+    });
+
     testWidgets('nutricionista: la app propone "Nutri"; si escribe otro nombre, se respeta', (tester) async {
       final api = newApi();
       await pumpApp(tester, api, signedIn: false);

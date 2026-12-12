@@ -154,7 +154,7 @@ class ProClientsScreen extends ConsumerWidget {
     return _TabPage(
       listKey: const Key('pro-clients'),
       title: 'Clientes',
-      subtitle: list.whenOrNull(data: (l) => '${l.length} activos'),
+      subtitle: list.whenOrNull(data: (l) => l.isEmpty ? null : '${l.length} activos'),
       action: FilledButton.icon(
         key: const Key('invite-client'),
         onPressed: () => showInviteClient(context),
@@ -171,6 +171,17 @@ class ProClientsScreen extends ConsumerWidget {
       ),
       children: [
         _async(list, (clients) {
+          if (clients.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: ProEmpty(
+                key: Key('clients-empty'),
+                icon: Icons.groups_rounded,
+                title: 'Aún no tienes clientes',
+                text: 'Con «Invitar» le llega un enlace. Al entrar, aparece aquí con su ficha y lo que le falta.',
+              ),
+            );
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -209,7 +220,14 @@ class ProMessagesScreen extends ConsumerWidget {
         const SizedBox(height: 8),
         _async(
           list,
-          (cs) => _group(context, [
+          (cs) => cs.isEmpty
+              ? const ProEmpty(
+                  key: Key('messages-empty'),
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: 'Sin conversaciones',
+                  text: 'Cuando un cliente te escriba, o le escribas desde su ficha, la conversación aparece aquí.',
+                )
+              : _group(context, [
             for (final c in cs)
               _PersonTile(
                 key: Key('conversation-${c.clientId}'),

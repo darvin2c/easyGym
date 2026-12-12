@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../pro/repository.dart';
 import '../common.dart';
+import '../fx/brand_fx.dart';
 import '../fx/kit.dart';
 import '../hilo/hilo.dart';
 
@@ -48,6 +49,45 @@ class ProAppBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// Título de sección en mayúsculas con un dato a la derecha ("POR APROBAR · 1 de 3").
+/// Una lista o un inicio sin nada todavía: qué falta, dicho como es, y lo que lo resuelve.
+class ProEmpty extends StatelessWidget {
+  const ProEmpty({super.key, required this.icon, required this.title, required this.text, this.action});
+  final IconData icon;
+  final String title;
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.brand;
+    final g = b.grays;
+    return Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: b.soft, borderRadius: BorderRadius.circular(14)),
+                child: Icon(icon, color: b.softForeground),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: g.foreground)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(text, style: TextStyle(fontSize: 15, height: 1.4, color: g.mutedForeground)),
+          if (action case final a?) ...[const SizedBox(height: 16), a],
+        ],
+      ),
+    );
+  }
+}
+
 class SectionLabel extends StatelessWidget {
   const SectionLabel(this.text, {super.key, this.trailing});
   final String text;
