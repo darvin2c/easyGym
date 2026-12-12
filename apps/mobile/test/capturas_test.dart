@@ -4,6 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
 import 'package:easygym/app.dart';
+import 'package:easygym/pro/fake.dart';
+import 'package:easygym/pro/library.dart';
+import 'package:easygym/state/services.dart';
 import 'package:easygym/ui/direct/subscription_screen.dart' show mySubscriptionProvider;
 import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:material_ui/material_ui.dart';
@@ -365,6 +368,49 @@ void main() {
           await settle(tester);
         }
         await _snap(tester, 'plantilla-selector-$tag');
+        debugDisableShadows = true;
+        sem.dispose();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      });
+    });
+
+    testWidgets('sin cliente $tag', skip: !_on, (tester) async {
+      await withClock(Clock.fixed(DateTime(2026, 12, 10, 10, 24)), () async {
+        _keepGoingOnOverflow();
+        final sem = tester.ensureSemantics();
+        debugDisableShadows = false;
+        systemDark(tester);
+        // Un espacio sin plantillas: el vacío de la biblioteca ofrece crear una.
+        await pumpApp(
+          tester,
+          proApi(dark: dark),
+          size: size,
+          textScale: scale,
+          withServices: (b) => Services(
+            api: b.api,
+            secure: b.secure,
+            local: b.local,
+            push: b.push,
+            pro: _EmptyShelf(),
+            ai: b.ai,
+            dictation: b.dictation,
+            insights: b.insights,
+            catalog: b.catalog,
+            billing: b.billing,
+            coach: b.coach,
+          ),
+        );
+        await go(tester, '/pro/biblioteca?seccion=plantillas', push: false);
+        await _snap(tester, 'sin-cliente-vacio-$tag');
+        await go(tester, '/pro/hilo', extra: 'Rutina de 3 días para principiantes en gym');
+        await _snap(tester, 'sin-cliente-pregunta-$tag');
+        await tap(tester, find.byKey(const Key('answer-Sin cliente: guardar como plantilla')));
+        await _snap(tester, 'sin-cliente-borrador-$tag');
+        await tap(tester, find.byKey(const Key('to-assign')));
+        await _snap(tester, 'sin-cliente-guardada-$tag');
+        await tap(tester, find.byKey(const Key('answer-Ver en Biblioteca')));
+        await _snap(tester, 'sin-cliente-biblioteca-$tag');
         debugDisableShadows = true;
         sem.dispose();
         await tester.pumpWidget(const SizedBox());
@@ -742,4 +788,10 @@ void main() {
       sem.dispose();
     });
   }
+}
+
+/// Un espacio recién creado: sin plantillas de muestra, solo las que guarde la IA.
+class _EmptyShelf extends FakeProRepository {
+  @override
+  Future<List<LibraryTemplate>> templates() async => List.of(shelf);
 }

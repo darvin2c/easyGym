@@ -27,6 +27,9 @@ Stream<AiEvent> typed(String text, Duration pace) async* {
 class FakeProRepository implements ProRepository {
   FakeProRepository({this.firstName = 'Karla'});
   final String firstName;
+
+  /// Las plantillas que guardó la IA de muestra ([FakeAiRepository.saved]): van primero.
+  List<LibraryTemplate> shelf = const [];
   final _done = <String>{};
 
   static const proposals = [
@@ -205,7 +208,7 @@ class FakeProRepository implements ProRepository {
   }
 
   @override
-  Future<List<LibraryTemplate>> templates() async => sampleTemplates;
+  Future<List<LibraryTemplate>> templates() async => [...shelf, ...sampleTemplates];
 
   @override
   Future<List<OpenThread>> openThreads() async => sampleOpenThreads(clock.now());
@@ -239,6 +242,9 @@ class _FakeThread {
   final versions = <DraftVersion>[];
   final events = StreamController<AiThreadEvent>.broadcast();
   String? activeRun;
+
+  /// La corrida que arranca al crear (plantilla): empieza cuando alguien escucha, para no perder eventos.
+  String? startOnWatch;
 }
 
 /// La IA de muestra: cuenta la historia del prototipo con los mismos eventos que la API real.
@@ -247,6 +253,9 @@ class FakeAiRepository implements AiRepository {
   FakeAiRepository({this.pace = const Duration(milliseconds: 28)});
   final Duration pace;
   final _threads = <String, _FakeThread>{};
+
+  /// Lo aprobado sin cliente: plantillas de la biblioteca.
+  final saved = <LibraryTemplate>[];
   var _seq = 0;
 
   Future<void> _wait(int steps) async {
@@ -260,7 +269,7 @@ class FakeAiRepository implements AiRepository {
     final t = text.toLowerCase();
     // «Ajusta la rutina de Sofía»: el plan que ya tiene.
     final adjust = t.contains('ajust');
-    if (t.contains('milagros') || (t.contains('dieta') && !t.contains('sof'))) {
+    if (t.contains('milagros') || (t.contains('dieta') && !t.contains('sof') && !t.contains('plantilla'))) {
       return ParsedRequest(
         clientId: 'milagros',
         clientName: 'Milagros Chávez',
@@ -294,6 +303,10 @@ class FakeAiRepository implements AiRepository {
         adjust: adjust,
         text: text,
       );
+    }
+    // «Plantilla de rutina…» sin nombrar a nadie: sin cliente, como la API (`template: true`, sin clientes).
+    if (t.contains('plantilla')) {
+      return ParsedRequest(clientId: '', clientName: '', kind: t.contains('dieta') ? DraftKind.diet : DraftKind.routine, text: text, template: true);
     }
     return null;
   }
@@ -345,6 +358,19 @@ class FakeAiRepository implements AiRepository {
       throw const ApiException('invalid', 'No tiene una dieta por alimentos que ajustar. Crea una nueva.', status: 400, reason: 'NO_PLAN');
     }
     final id = _id('hilo');
+    if (request.template) {
+      if (diet) {
+        throw const ApiException('invalid', 'Las plantillas de dieta necesitan un cliente: sin su peso y talla no se calcula la energía.', status: 400);
+      }
+      // Sin ficha que leer ni a quién preguntarle: la API arma enseguida.
+      final t = _FakeThread(AiThreadInfo(id: id, kind: DraftKind.routine, title: 'Plantilla de rutina', clientName: '', draftId: 'borrador-$id'), request);
+      _threads[id] = t;
+      t.messages.add(AiMsg(id: _id('m'), author: AiAuthor.person, body: request.text));
+      final run = _id('corrida');
+      t.activeRun = run;
+      t.startOnWatch = run;
+      return _snap(t);
+    }
     final t = _FakeThread(
       AiThreadInfo(
         id: id,
@@ -430,6 +456,12 @@ class FakeAiRepository implements AiRepository {
   Stream<AiThreadEvent> watch(String threadId) async* {
     final t = _thread(threadId);
     yield AiReady(t.activeRun);
+    final run = t.startOnWatch;
+    if (run != null) {
+      t.startOnWatch = null;
+      // En la cola de eventos: ya suscrito al flujo de abajo.
+      unawaited(Future(() => _generate(t, run)));
+    }
     yield* t.events.stream;
   }
 
@@ -467,7 +499,21 @@ class FakeAiRepository implements AiRepository {
     _emit(t, AiStepEvent(run, AiStep(label: diet ? 'Sumando calorías y macros' : 'Armando el Día B y el Día C', running: true)));
     await _wait(10);
     final msg = _id('m');
-    _emit(t, AiVersionEvent(full.stamped(1, const {})));
+    final v1 = full.stamped(1, const {});
+    _emit(
+      t,
+      AiVersionEvent(
+        // Una plantilla no habla de nadie: su por qué es del plan.
+        t.info.template
+            ? DraftVersion(
+                title: v1.title,
+                why: 'Para quien empieza: 3 días de cuerpo completo con máquinas y mancuernas, sesiones de 45 min y técnica antes que peso.',
+                sections: v1.sections,
+                number: 1,
+              )
+            : v1,
+      ),
+    );
     _emit(
       t,
       AiMessageEvent(
@@ -668,6 +714,35 @@ class FakeAiRepository implements AiRepository {
     final t = _thread(threadId);
     _versionCheck(t, version);
     await _wait(6);
+    if (t.info.template) {
+      final v = t.versions.last;
+      final planId = 'tpl-ia-${t.info.id}';
+      saved.add(LibraryTemplate.routine(Routine(id: planId, name: v.title, createdByName: 'Karla Mendoza', byAi: true, days: _days(v))));
+      final msg = AiMsg(
+        id: _id('m'),
+        author: AiAuthor.system,
+        body: 'Guardado como plantilla.',
+        parts: [AssignedPart(start, kind: 'routine', name: v.title, planId: planId)],
+      );
+      _approved[key] = msg;
+      _emit(t, AiMessageEvent(msg));
+      _emit(
+        t,
+        AiThreadChanged(
+          AiThreadInfo(
+            id: t.info.id,
+            kind: t.info.kind,
+            title: t.info.title,
+            clientName: '',
+            status: AiThreadStatus.approved,
+            draftId: t.info.draftId,
+            currentVersion: version,
+            approvedVersion: version,
+          ),
+        ),
+      );
+      return msg;
+    }
     final msg = AiMsg(
       id: _id('m'),
       author: AiAuthor.system,
@@ -1055,4 +1130,26 @@ List<OpenThread> sampleOpenThreads(DateTime now) => [
     state: OpenThreadState.unfinished,
     lastActivityAt: now.subtract(const Duration(days: 2)),
   ),
+];
+
+/// Los días de un borrador de rutina, como quedan en la biblioteca al guardarlo.
+List<RoutineDay> _days(DraftVersion v) => [
+  for (var i = 0; i < v.sections.length; i++)
+    RoutineDay(
+      id: 'dia-$i',
+      name: v.sections[i].title.split(' · ').first,
+      order: i + 1,
+      exercises: [
+        for (var j = 0; j < v.sections[i].rows.length; j++)
+          RoutineExercise(
+            id: 're-${v.sections[i].rows[j].id}',
+            order: j,
+            exercise: Exercise(id: 'ex-${v.sections[i].rows[j].id}', name: v.sections[i].rows[j].name, primaryMuscle: ''),
+            sets: v.sections[i].rows[j].sets ?? 3,
+            repsMin: v.sections[i].rows[j].repsMin ?? 10,
+            repsMax: v.sections[i].rows[j].repsMax ?? 10,
+            restSeconds: 90,
+          ),
+      ],
+    ),
 ];

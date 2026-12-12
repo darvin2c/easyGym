@@ -57,14 +57,28 @@ const _sectionSubtitles = {
 
 /// Biblioteca: ejercicios, alimentos (Tablas Peruanas) y las plantillas del espacio.
 class ProLibraryScreen extends ConsumerStatefulWidget {
-  const ProLibraryScreen({super.key});
+  const ProLibraryScreen({super.key, this.section, this.ask});
+
+  /// La sección con que se abre (`?seccion=plantillas`, al guardar una plantilla).
+  final LibrarySection? section;
+
+  /// Cada vez que se pide [section] (`&v=`): con la biblioteca ya abierta en otra sección, vuelve a ella.
+  final String? ask;
 
   @override
   ConsumerState<ProLibraryScreen> createState() => _ProLibraryScreenState();
 }
 
 class _ProLibraryScreenState extends ConsumerState<ProLibraryScreen> {
-  var _section = LibrarySection.exercises;
+  late var _section = widget.section ?? LibrarySection.exercises;
+
+  @override
+  void didUpdateWidget(ProLibraryScreen old) {
+    super.didUpdateWidget(old);
+    final s = widget.section;
+    if (s != null && (s != old.section || widget.ask != old.ask)) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _select(s) : null);
+  }
+
   String _q = '';
   final _search = TextEditingController();
   final _scroll = ScrollController();
@@ -297,8 +311,20 @@ class _ProLibraryScreenState extends ConsumerState<ProLibraryScreen> {
     return [
       _async(list, (items) {
         if (items.isEmpty) {
-          return const _Empty(
-            'Aún no tienes plantillas. Cuando la IA te arme una rutina o una dieta, guárdala como plantilla para reusarla.',
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Empty(
+                'Aún no tienes plantillas. Pídele una rutina a la IA sin cliente y úsala con quien quieras: '
+                'al usarla, cambia lo que no le sirva según su ficha.',
+              ),
+              BrandButton(
+                key: const Key('template-new'),
+                label: 'Crear una con la IA',
+                icon: Icons.auto_awesome_rounded,
+                onTap: () => context.push('/pro/hilo?nueva=plantilla'),
+              ),
+            ],
           );
         }
         final routines = [for (final t in items) if (t.kind == TemplateKind.routine) t]..sort((a, b) => a.name.compareTo(b.name));

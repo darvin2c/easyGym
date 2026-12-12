@@ -254,6 +254,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           request: s.extra is String ? s.extra! as String : '',
           threadId: s.uri.queryParameters['id'],
           templateId: s.uri.queryParameters['plantilla'],
+          newTemplate: s.uri.queryParameters['nueva'] == 'plantilla',
         ),
       ),
       GoRoute(
@@ -294,7 +295,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/pro', pageBuilder: (_, s) => _tabPage(s, const ProHomeScreen())),
           GoRoute(path: '/pro/clientes', pageBuilder: (_, s) => _tabPage(s, const ProClientsScreen())),
           GoRoute(path: '/pro/mensajes', pageBuilder: (_, s) => _tabPage(s, const ProMessagesScreen())),
-          GoRoute(path: '/pro/biblioteca', pageBuilder: (_, s) => _tabPage(s, const ProLibraryScreen())),
+          GoRoute(
+            path: '/pro/biblioteca',
+            pageBuilder: (_, s) => _tabPage(
+              s,
+              ProLibraryScreen(section: s.uri.queryParameters['seccion'] == 'plantillas' ? LibrarySection.templates : null, ask: s.uri.queryParameters['v']),
+            ),
+          ),
         ],
       ),
       GoRoute(path: '/directo', builder: (_, _) => const DirectHomeScreen()),

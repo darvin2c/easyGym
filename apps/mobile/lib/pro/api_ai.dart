@@ -23,9 +23,21 @@ class ApiAiRepository implements AiRepository {
       for (final c in listOfJson(j['clients']))
         ClientPick(id: str(c['id']) ?? '', name: str(c['name']) ?? '', confidence: (c['confidence'] as num?)?.toDouble() ?? 0),
     ];
-    if (clients.isEmpty) return null;
     final kind = str(j['kind']);
     final facts = listOfJson(j['facts']);
+    // Sin cliente: una plantilla («Plantilla de rutina de 3 días», D12), o no se entendió para quién y
+    // se pregunta (con lo que pidió, para no volver a adivinarlo).
+    if (clients.isEmpty) {
+      return ParsedRequest(
+        clientId: '',
+        clientName: '',
+        template: j['template'] == true,
+        kind: kind != null && kind.contains('diet') ? DraftKind.diet : DraftKind.routine,
+        kindKnown: kind != null && kind.isNotEmpty,
+        text: text,
+        facts: facts,
+      );
+    }
     String? labelOf(String field) {
       for (final f in facts) {
         if (str(f['field']) == field) return str(f['label']);
@@ -63,7 +75,7 @@ class ApiAiRepository implements AiRepository {
         data: {
           'kind': request.apiKind,
           if (request.templateId != null) 'fromTemplateId': request.templateId,
-          'clientId': request.clientId,
+          'clientId': request.template ? null : request.clientId,
           'request': request.text,
           if (request.facts.isNotEmpty) 'facts': request.facts,
         },

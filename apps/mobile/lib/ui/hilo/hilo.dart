@@ -540,8 +540,12 @@ class DraftCard extends StatelessWidget {
     this.onShowAll,
     this.assigned = false,
     this.adjust = false,
+    this.template = false,
   });
   final Draft draft;
+
+  /// Una plantilla, sin cliente: nadie la «ve»; al aprobarse queda en la biblioteca.
+  final bool template;
 
   /// Un ajuste del plan que ya tiene: al aprobarse dice "Aprobado".
   final bool adjust;
@@ -589,18 +593,35 @@ class DraftCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Eyebrow(assigned ? (adjust ? 'Aprobado' : diet ? 'Asignada' : 'Asignado') : 'Borrador', dot: true),
+                  Eyebrow(
+                    template
+                        ? (assigned ? 'Plantilla' : 'Borrador de plantilla')
+                        : assigned
+                        ? (adjust ? 'Aprobado' : diet ? 'Asignada' : 'Asignado')
+                        : 'Borrador',
+                    dot: true,
+                  ),
                   const SizedBox(height: 8),
                   Text(v.title, style: RcFont.title(26, color: g.foreground)),
                   const SizedBox(height: 4),
                   Row(
                     key: Key(assigned ? 'seen' : 'not-seen'),
                     children: [
-                      Icon(assigned ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 17, color: g.mutedForeground),
+                      Icon(
+                        template
+                            ? (assigned ? Icons.bookmark_rounded : Icons.bookmark_border_rounded)
+                            : assigned
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 17,
+                        color: g.mutedForeground,
+                      ),
                       const SizedBox(width: 7),
                       Flexible(
                         child: Text(
-                          '$first ${assigned ? 'ya' : 'aún no'} ${diet ? 'la' : 'lo'} ve',
+                          template
+                              ? (assigned ? 'En tu biblioteca' : 'Sin cliente · se guarda en tu biblioteca')
+                              : '$first ${assigned ? 'ya' : 'aún no'} ${diet ? 'la' : 'lo'} ve',
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: g.mutedForeground),
                         ),
                       ),
@@ -670,6 +691,64 @@ class DraftCard extends StatelessWidget {
         border: Border.all(color: g.border),
       ),
       child: ClipRRect(borderRadius: BorderRadius.circular(24), child: body),
+    );
+  }
+}
+
+/// En el hilo, al guardar una plantilla: qué y dónde quedó. El mismo lenguaje que [AssignedCard].
+class SavedTemplateCard extends StatelessWidget {
+  const SavedTemplateCard({super.key, required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.brand;
+    final g = b.grays;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Container(
+        key: const Key('template-saved'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: b.dark ? b.success.withValues(alpha: 0.22) : b.successSoft,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: b.success.withValues(alpha: b.dark ? 0.6 : 0.8), width: 1.5),
+        ),
+        child: Row(
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 650),
+              curve: Motion.bouncyCurve,
+              builder: (_, t, child) => Transform.scale(scale: t, child: child),
+              child: Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(color: b.success, shape: BoxShape.circle),
+                child: const Icon(Icons.bookmark_added_rounded, color: Colors.white, size: 24),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Guardada como plantilla',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: g.foreground),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$title · en Biblioteca, Plantillas',
+                    style: TextStyle(fontSize: 14.5, height: 1.35, fontWeight: FontWeight.w600, color: g.mutedForeground),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

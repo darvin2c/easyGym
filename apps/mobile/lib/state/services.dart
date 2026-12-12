@@ -37,7 +37,11 @@ class Services {
         training = TrainingRepository(api),
         food = FoodRepository(api),
         tracking = TrackingRepository(api),
-        notifications = NotificationsRepository(api);
+        notifications = NotificationsRepository(api) {
+    // De muestra: la plantilla que guarda la IA aparece en la biblioteca, como en la API.
+    final p = this.pro, a = this.ai;
+    if (p is FakeProRepository && a is FakeAiRepository) p.shelf = a.saved;
+  }
 
   final ApiClient api;
 

@@ -288,7 +288,15 @@ class ParsedRequest {
     this.adjust = false,
     this.templateId,
     this.allNamed = false,
+    this.template = false,
   });
+
+  /// Una plantilla: sin cliente (`clientId: null`, D12). Al aprobarse se guarda en la biblioteca.
+  /// Solo rutinas: una dieta necesita el peso y la talla de alguien.
+  final bool template;
+
+  /// Sin cliente y sin pedir plantilla: no se entendió para quién.
+  bool get noClient => clientId.isEmpty && !template;
   final String clientId;
   final String clientName;
   final DraftKind kind;
@@ -315,7 +323,7 @@ class ParsedRequest {
   /// Lo que la IA entendió del pedido, tal cual vino (se devuelve al crear el hilo).
   final List<Map<String, dynamic>> facts;
 
-  ParsedRequest pick({ClientPick? client, DraftKind? kind, bool? adjust, String? templateId}) => ParsedRequest(
+  ParsedRequest pick({ClientPick? client, DraftKind? kind, bool? adjust, String? templateId, bool? template}) => ParsedRequest(
     clientId: client?.id ?? clientId,
     clientName: client?.name ?? clientName,
     kind: kind ?? this.kind,
@@ -328,6 +336,7 @@ class ParsedRequest {
     facts: facts,
     adjust: adjust ?? this.adjust,
     templateId: templateId ?? this.templateId,
+    template: client == null && (template ?? this.template),
   );
 
   /// Lo que se pidió, tal cual.

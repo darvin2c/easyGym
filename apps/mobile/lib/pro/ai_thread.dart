@@ -25,6 +25,9 @@ class AiThreadInfo {
     this.adjust = false,
   });
   final String id;
+
+  /// Una plantilla: el hilo no tiene cliente y al aprobarse se guarda en la biblioteca (D12).
+  bool get template => clientId == null && !adjust;
   final DraftKind kind;
 
   /// Un ajuste del plan que ya tiene (`adjust_*`): al aprobar se aplica en el sitio.
@@ -93,6 +96,7 @@ sealed class AiPart {
       DateTime.tryParse(str(j['startDate']) ?? '') ?? DateTime.now(),
       kind: j['plan'] is Map ? str(asJson(j['plan'])['kind']) : null,
       name: j['plan'] is Map ? str(asJson(j['plan'])['name']) : null,
+      planId: j['plan'] is Map ? str(asJson(j['plan'])['id']) : null,
     ),
     'today_override' => TodayOverridePart(
       date: str(j['date']) ?? '',
@@ -161,8 +165,11 @@ class WarningsPart extends AiPart {
 }
 
 class AssignedPart extends AiPart {
-  const AssignedPart(this.startDate, {this.kind, this.name});
+  const AssignedPart(this.startDate, {this.kind, this.name, this.planId});
   final DateTime startDate;
+
+  /// El plan que quedó (en una plantilla, su id en la biblioteca: se usa con `?plantilla=`).
+  final String? planId;
 
   /// `routine` o `diet`, y su nombre ("Rutina en casa · 3 días"), si la API los manda.
   final String? kind;
