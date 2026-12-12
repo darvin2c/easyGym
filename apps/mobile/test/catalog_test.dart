@@ -8,6 +8,7 @@ import 'package:easygym/state/notifications.dart' show OpenRequest;
 import 'package:easygym/pro/ai_thread.dart';
 import 'package:easygym/pro/insights.dart';
 import 'package:easygym/state/mode.dart';
+import 'package:easygym/state/services.dart';
 import 'package:easygym/ui/catalog/catalog_screen.dart';
 import 'package:easygym/ui/direct/coach_screen.dart';
 import 'package:easygym/ui/fx/kit.dart';
@@ -266,7 +267,23 @@ void main() {
     });
 
     testWidgets('Ajusté tu plan → Preguntar; hoy en circuito; dolor → pausa y catálogo por rodilla → contratar → hilo corto', (tester) async {
-      await pumpApp(tester, directApi(), withServices: demo4);
+      // El catálogo con la demora de la red: así se ve lo que pasa mientras la lista se vuelve a pedir.
+      await pumpApp(tester, directApi(), withServices: (b) {
+        final s = demo4(b);
+        return Services(
+          api: s.api,
+          secure: s.secure,
+          local: s.local,
+          push: s.push,
+          pro: s.pro,
+          ai: s.ai,
+          dictation: s.dictation,
+          insights: s.insights,
+          catalog: FakeCatalogRepository(pace: const Duration(milliseconds: 150)),
+          billing: s.billing,
+          coach: s.coach,
+        );
+      });
       // La tarjeta de lo que ajustó solo, con su porqué y "Preguntar".
       await scrollTo(tester, find.byKey(const Key('coach-adjusted')), const Key('today-list'));
       expect(find.textContaining('el lunes hiciste todas las series sin esfuerzo'), findsOneWidget);
@@ -303,7 +320,13 @@ void main() {
       await _tap(tester, find.byKey(const Key('hire-send')));
       expect(find.text('Cuéntale en una línea qué buscas.'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('hire-message')), 'Hola Karla, me duele la rodilla.');
-      await _tap(tester, find.byKey(const Key('hire-send')));
+      await tester.tap(find.byKey(const Key('hire-send')));
+      // Mientras la lista se vuelve a pedir, nunca «ya no está» (en el teléfono parpadeaba).
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('Esta solicitud ya no está.'), findsNothing);
+      }
+      await settle(tester);
       expect(find.text('Solicitud enviada'), findsOneWidget);
       expect(find.text('Karla suele responder en 1 hora.'), findsOneWidget);
 

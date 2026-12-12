@@ -34,6 +34,10 @@ class HireRequestScreen extends ConsumerWidget {
           loading: const Padding(padding: EdgeInsets.all(20), child: SkeletonRows(rows: 4)),
           builder: (all) {
             final r = all.where((x) => x.id == id).firstOrNull;
+            // Recién enviada, la lista se está volviendo a pedir y aún trae la de antes: se espera.
+            if (r == null && list.isLoading) {
+              return const Padding(padding: EdgeInsets.all(20), child: SkeletonRows(rows: 4));
+            }
             if (r == null) {
               return const Center(child: Muted('Esta solicitud ya no está.', size: 16));
             }
