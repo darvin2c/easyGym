@@ -16,6 +16,7 @@ import '../fx/motion.dart';
 import '../hilo/hilo.dart';
 import '../shell.dart' show TopBar;
 import 'invite_sheet.dart';
+import 'lists.dart' show proClientsProvider;
 import 'open_threads.dart' show OpenThreadsStrip;
 import 'pro_common.dart';
 
@@ -82,8 +83,12 @@ class _Body extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final name = ref.watch(meProvider)?.firstName ?? home.firstName;
     final p = home.proposals;
+    // Sin clientes no hay nada «al día»: se dice que faltan y cómo llegan. Mientras no se sabe, nada.
+    final clients = ref.watch(proClientsProvider).value;
+    final noClients = clients != null && clients.isEmpty;
+    final calm = p.isEmpty && home.requests.isEmpty && home.attention.isEmpty;
     final items = <Widget>[
-      _Composer(name: name, ideas: home.ideas, summary: home.summary),
+      _Composer(name: name, ideas: home.ideas, summary: noClients ? null : home.summary),
       const OpenThreadsStrip(),
       if (p.isNotEmpty) ...[
         SectionLabel('Por aprobar', trailing: '1 de ${home.proposalsTotal ?? p.length}'),
@@ -101,7 +106,8 @@ class _Body extends ConsumerWidget {
         SectionLabel('Necesitan atención · ${home.attention.length}'),
         _AttentionList(items: home.attention),
       ],
-      if (p.isEmpty && home.requests.isEmpty && home.attention.isEmpty) const _AllCaughtUp(),
+      if (calm && noClients) const _NoClients(),
+      if (calm && clients != null && clients.isNotEmpty) const _AllCaughtUp(),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -540,6 +546,28 @@ class _AttentionList extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Recién llegado, sin clientes: lo primero es invitar al primero.
+class _NoClients extends StatelessWidget {
+  const _NoClients();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 22),
+    child: ProEmpty(
+      key: const Key('no-clients'),
+      icon: Icons.person_add_alt_1_rounded,
+      title: 'Aún no tienes clientes',
+      text: 'Invita al primero con un enlace. Cuando llene su ficha, aparece aquí y le armas su plan con la IA.',
+      action: BrandButton(
+        key: const Key('no-clients-invite'),
+        label: 'Invitar a un cliente',
+        icon: Icons.person_add_alt_1_rounded,
+        onTap: () => showInviteClient(context),
+      ),
+    ),
+  );
 }
 
 /// Nada por aprobar ni nadie que necesite atención: se dice, y lo siguiente que suma es invitar.

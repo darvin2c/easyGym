@@ -174,16 +174,31 @@ class SessionNotifier extends Notifier<SessionState> {
       } catch (_) {}
     }
     if (start != null) {
-      try {
-        await _begin(start);
-      } catch (_) {}
+      // Ya lo invitaron con este correo (un gym, su entrenador): primero eso. Lo que eligió queda
+      // en espera y "sin espacio" lo ofrece como «Crear mi propio espacio».
+      if (invite == null && await _invited()) {
+        ref.read(heldStartProvider.notifier).hold(start);
+      } else {
+        try {
+          await _begin(start);
+        } catch (_) {}
+      }
     }
     await _loadMe();
+  }
+
+  Future<bool> _invited() async {
+    try {
+      return (await _s.account.myInvitations()).isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Empieza por [start] ya con sesión (desde "sin espacio").
   Future<void> begin(Start start) async {
     await _begin(start);
+    ref.read(heldStartProvider.notifier).hold(null);
     await _loadMe();
   }
 
@@ -319,11 +334,23 @@ class SessionNotifier extends Notifier<SessionState> {
     await _s.local.write(pushTokenKey, null);
     await _s.local.write(directKey, null);
     _profileLater = false;
+    ref.read(heldStartProvider.notifier).hold(null);
     state = const SessionState(status: SessionStatus.signedOut);
   }
 }
 
 final sessionProvider = NotifierProvider<SessionNotifier, SessionState>(SessionNotifier.new);
+
+/// El camino que eligió al crear la cuenta (su espacio, su gym, entrenar solo) y que quedó en espera
+/// porque ya tenía invitaciones: "sin espacio" las muestra primero y esto como alternativa.
+class HeldStart extends Notifier<Start?> {
+  @override
+  Start? build() => null;
+
+  void hold(Start? start) => state = start;
+}
+
+final heldStartProvider = NotifierProvider<HeldStart, Start?>(HeldStart.new);
 
 /// La marca de la invitación que se está viendo. Mientras dura ese flujo toda la app toma sus
 /// colores, así que al unirse a la organización Hoy ya nace con su tema (sin pasar por el otro).

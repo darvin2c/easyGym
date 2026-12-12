@@ -500,7 +500,12 @@ void main() {
       await tester.enterText(find.byKey(const Key('signup-name')), 'Ana Torres');
       await tester.enterText(find.byKey(const Key('signup-password')), 'pesas2026');
       await tester.tap(find.byKey(const Key('signup-submit')));
-      await settle(tester, 10);
+      // Al entrar la sesión cambia y el formulario se vuelve a montar: ningún campo toma el foco
+      // (en el teléfono, el teclado saltaba sobre la celebración y sobre Inicio).
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>(), isNull);
+      }
       expect(find.text('¡Ya eres parte de Coach Karla!'), findsOneWidget);
       // El primer cuadro de Hoy ya tiene la marca (oscura) de Coach Karla: sin pasar por el tema claro.
       for (var i = 0; i < 60 && find.text('Hola, Ana').evaluate().isEmpty; i++) {

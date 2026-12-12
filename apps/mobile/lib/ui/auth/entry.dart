@@ -2000,12 +2000,17 @@ class _InvitationScreenState extends ConsumerState<InvitationScreen> {
                 _Step.password => _passwordForm(),
                 _Step.joined => (_joined(), null),
               };
-              return EntryFrame(
-                header: _header(),
-                sheetKey: _step,
-                onBack: _step == _Step.joined ? null : _back,
-                sheet: body,
-                footer: footer,
+              // Mientras entra (y en la celebración) ningún campo toma el foco: el formulario que se va
+              // sigue montado durante el fundido y el teclado saltaba sobre la celebración e Inicio.
+              return ExcludeFocus(
+                excluding: _busy || _step == _Step.joined,
+                child: EntryFrame(
+                  header: _header(),
+                  sheetKey: _step,
+                  onBack: _step == _Step.joined ? null : _back,
+                  sheet: body,
+                  footer: footer,
+                ),
               );
             },
           ),
